@@ -95,6 +95,14 @@ describe.each(implementations)('%s contract', (_name, build) => {
     await expect(client.listCommits('demandai', 'alpha')).resolves.toEqual([]);
   });
 
+  it('returns an empty, complete history for a repository with no commits', async () => {
+    const client = build(['alpha']);
+
+    await expect(
+      client.listBranchHistory('demandai', 'alpha'),
+    ).resolves.toEqual({ commits: [], complete: true });
+  });
+
   it('rejects an empty repository slug when listing commits', async () => {
     const client = build(['alpha']);
 

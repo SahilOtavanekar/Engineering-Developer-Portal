@@ -2,6 +2,7 @@ import type {
   BitbucketBranch,
   BitbucketClient,
   BitbucketCommit,
+  BranchHistory,
   BitbucketDeployment,
   BitbucketDiffstatFile,
   BitbucketRepositoryPermission,
@@ -24,6 +25,8 @@ import type {
 export class FakeBitbucketClient implements BitbucketClient {
   private readonly byWorkspace = new Map<string, BitbucketRepository[]>();
   private readonly commitsByRepo = new Map<string, BitbucketCommit[]>();
+  /** `workspace/slug` whose branch read should report the page limit hit. */
+  private readonly incompleteHistory = new Set<string>();
   private readonly branchesByRepo = new Map<string, BitbucketBranch[]>();
   /** `workspace/slug#branch` to the divergence a test wants reported. */
   private readonly divergenceByBranch = new Map<
@@ -114,6 +117,15 @@ export class FakeBitbucketClient implements BitbucketClient {
         new Date(b.committedAt).getTime() - new Date(a.committedAt).getTime(),
     );
     this.commitsByRepo.set(`${workspace}/${slug}`, sorted);
+    return this;
+  }
+
+  /**
+   * Makes the repository's branch read report itself cut short at the page
+   * limit, as a very large repository would.
+   */
+  withIncompleteHistory(workspace: string, slug: string): this {
+    this.incompleteHistory.add(`${workspace}/${slug}`);
     return this;
   }
 
@@ -347,6 +359,23 @@ export class FakeBitbucketClient implements BitbucketClient {
     return all.filter(c => new Date(c.committedAt).getTime() > cutoff);
   }
 
+  async listBranchHistory(
+    workspace: string,
+    slug: string,
+    _options: { branch?: string; maxPages?: number } = {},
+  ): Promise<BranchHistory> {
+    if (!workspace || !slug) {
+      throw new Error('a workspace slug and repository slug are required');
+    }
+    this.record('listBranchHistory');
+
+    const key = `${workspace}/${slug}`;
+    return {
+      commits: [...(this.commitsByRepo.get(key) ?? [])],
+      complete: !this.incompleteHistory.has(key),
+    };
+  }
+
   async listBranches(
     workspace: string,
     slug: string,
@@ -459,6 +488,10 @@ export class FakeBitbucketClient implements BitbucketClient {
     this.record('listPullRequests');
 
     const all = this.pullRequestsByRepo.get(`${workspace}/${slug}`) ?? [];
+    if (options.ids) {
+      // As the real client: an id lookup ignores states and the cutoff.
+      return all.filter(pr => options.ids!.includes(pr.id));
+    }
     const byState = options.states
       ? all.filter(pr => options.states!.includes(pr.state))
       : all;

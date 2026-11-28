@@ -4,6 +4,7 @@ import { BitbucketApiError, BitbucketRateLimitError } from './errors';
 import type {
   BitbucketBranch,
   BitbucketClient,
+  BranchHistory,
   BitbucketCommit,
   BitbucketDeployment,
   BitbucketDiffstatFile,
@@ -181,7 +182,12 @@ const DIFFSTAT_FIELDS = [
   'values.old.path',
 ].join(',');
 
-const DEFAULT_PR_STATES = ['MERGED', 'OPEN'];
+/**
+ * Every state, not just merged and open: a pull request seen open and declined
+ * later would otherwise never be re-read, and stayed "open" -- counted as
+ * created and reviewed -- for ever. Measured 2026-11-28 on the live portal.
+ */
+const DEFAULT_PR_STATES = ['MERGED', 'OPEN', 'DECLINED', 'SUPERSEDED'];
 const DEFAULT_MAX_PR_PAGES = 10;
 
 export type BitbucketCredentials =
@@ -426,6 +432,28 @@ export class BitbucketCloudClient implements BitbucketClient {
     slug: string,
     options: ListCommitsOptions = {},
   ): Promise<BitbucketCommit[]> {
+    return (await this.walkCommits(workspace, slug, options)).commits;
+  }
+
+  async listBranchHistory(
+    workspace: string,
+    slug: string,
+    options: { branch?: string; maxPages?: number } = {},
+  ): Promise<BranchHistory> {
+    return this.walkCommits(workspace, slug, options);
+  }
+
+  /**
+   * Pages through a branch newest first. `complete` is false only when the
+   * page limit cut the walk short with a `next` link still pending -- a
+   * cutoff reached, a last page, or a 404 all mean the read saw what it asked
+   * for.
+   */
+  private async walkCommits(
+    workspace: string,
+    slug: string,
+    options: ListCommitsOptions,
+  ): Promise<BranchHistory> {
     if (!workspace || !slug) {
       throw new Error('a workspace slug and repository slug are required');
     }
@@ -451,7 +479,7 @@ export class BitbucketCloudClient implements BitbucketClient {
         // An empty repository, or a branch that does not exist, is a 404 here.
         // That is an absence of commits, not a failure worth propagating.
         if (error instanceof BitbucketApiError && error.status === 404) {
-          return commits;
+          return { commits, complete: true };
         }
         throw error;
       }
@@ -469,11 +497,11 @@ export class BitbucketCloudClient implements BitbucketClient {
         commits.push(commit);
       }
 
-      if (reachedCutoff) break;
+      if (reachedCutoff) return { commits, complete: true };
       url = response.next;
     }
 
-    return commits;
+    return { commits, complete: url === undefined };
   }
 
   async listBranches(
@@ -757,17 +785,24 @@ export class BitbucketCloudClient implements BitbucketClient {
       throw new Error('a workspace slug and repository slug are required');
     }
 
+    const ids = options.ids;
+    if (ids && ids.length === 0) return [];
+
     const maxPages = options.maxPages ?? DEFAULT_MAX_PR_PAGES;
-    const cutoff = options.since?.getTime();
-    const states = options.states ?? DEFAULT_PR_STATES;
-    const stateQuery = states
-      .map(s => `state=${encodeURIComponent(s)}`)
-      .join('&');
+    // An id lookup re-checks pull requests the incremental read has moved
+    // past, so it must not stop at the cutoff -- and Bitbucket ignores state
+    // parameters once `q` is present, so none are sent.
+    const cutoff = ids ? undefined : options.since?.getTime();
+    const filter = ids
+      ? `q=${encodeURIComponent(ids.map(id => `id=${id}`).join(' OR '))}`
+      : (options.states ?? DEFAULT_PR_STATES)
+          .map(s => `state=${encodeURIComponent(s)}`)
+          .join('&');
 
     const pullRequests: BitbucketPullRequest[] = [];
     let url: string | undefined =
       `${this.apiBaseUrl}/repositories/${encodeURIComponent(workspace)}/` +
-      `${encodeURIComponent(slug)}/pullrequests?${stateQuery}` +
+      `${encodeURIComponent(slug)}/pullrequests?${filter}` +
       `&pagelen=${PR_PAGE_SIZE}&sort=-updated_on&fields=${PULL_REQUEST_FIELDS}`;
 
     for (let page = 0; url && page < maxPages; page++) {
