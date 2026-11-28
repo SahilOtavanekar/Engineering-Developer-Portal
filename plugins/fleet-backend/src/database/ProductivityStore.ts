@@ -17,6 +17,14 @@ export interface ProductivityWindow {
 export interface CommitsByAuthorRow {
   /** Raw address as committed. Resolved to a person by the caller. */
   email: string;
+  /**
+   * The Bitbucket account the address belongs to, when Bitbucket has linked
+   * it to one. Grouped on alongside the address, so an address that is linked
+   * for only some of its commits arrives as two rows.
+   */
+  accountId: string | null;
+  /** The git author name, for someone the identity register does not name. */
+  name: string | null;
   commits: number;
   repositories: number;
   lastCommitAt: Date | null;
@@ -24,6 +32,7 @@ export interface CommitsByAuthorRow {
 
 export interface CommitTrendRow {
   email: string;
+  accountId: string | null;
   /** Start of the bucket, UTC. Its size depends on the window's length. */
   start: Date;
   commits: number;
@@ -32,6 +41,7 @@ export interface CommitTrendRow {
 /** One repository one person committed to inside the window. */
 export interface AuthorRepositoryRow {
   email: string;
+  accountId: string | null;
   slug: string;
   commits: number;
 }
@@ -42,6 +52,8 @@ const TREND_BUCKETS: TrendBucket[] = ['day', 'week', 'month'];
 export interface AuthoredPullRequestRow {
   /** Bitbucket display name. Pull requests carry no address. */
   name: string;
+  /** The same Bitbucket account id a commit carries, joining the two sides. */
+  accountId: string | null;
   created: number;
   merged: number;
   /** Mean hours from opening to close, over merged pull requests only. */
@@ -50,6 +62,7 @@ export interface AuthoredPullRequestRow {
 
 export interface ParticipationRow {
   name: string;
+  accountId: string | null;
   /** Pull requests they took part in at all. */
   reviewed: number;
   /** Of those, how many they approved. */
@@ -58,6 +71,7 @@ export interface ParticipationRow {
 
 export interface MergedByRow {
   name: string;
+  accountId: string | null;
   merged: number;
 }
 
@@ -96,11 +110,15 @@ export class ProductivityStore {
     const query = this.db('commit')
       .join('repository', 'repository.id', 'commit.repository_id')
       .whereNotNull('commit.author_email')
-      .groupBy('commit.author_email')
-      .select('commit.author_email as email')
+      .groupBy('commit.author_email', 'commit.author_account_id')
+      .select(
+        'commit.author_email as email',
+        'commit.author_account_id as account_id',
+      )
       .count({ commits: '*' })
       .countDistinct({ repositories: 'commit.repository_id' })
-      .max({ last: 'commit.committed_at' });
+      .max({ last: 'commit.committed_at' })
+      .max({ name: 'commit.author_name' });
 
     const rows = (await this.scope(
       query,
@@ -108,6 +126,8 @@ export class ProductivityStore {
       'commit.committed_at',
     )) as Array<{
       email: string;
+      account_id: string | null;
+      name: string | null;
       commits: string | number;
       repositories: string | number;
       last: Date | string | null;
@@ -115,6 +135,8 @@ export class ProductivityStore {
 
     return rows.map(row => ({
       email: row.email,
+      accountId: row.account_id ?? null,
+      name: row.name ?? null,
       commits: Number(row.commits),
       repositories: Number(row.repositories),
       lastCommitAt: row.last ? new Date(row.last) : null,
@@ -139,9 +161,12 @@ export class ProductivityStore {
     const query = this.db('commit')
       .join('repository', 'repository.id', 'commit.repository_id')
       .whereNotNull('commit.author_email')
-      .groupBy('commit.author_email')
+      .groupBy('commit.author_email', 'commit.author_account_id')
       .groupByRaw(truncated)
-      .select('commit.author_email as email')
+      .select(
+        'commit.author_email as email',
+        'commit.author_account_id as account_id',
+      )
       .select(this.db.raw(`${truncated} as bucket_start`))
       .count({ commits: '*' });
 
@@ -151,12 +176,14 @@ export class ProductivityStore {
       'commit.committed_at',
     )) as Array<{
       email: string;
+      account_id: string | null;
       bucket_start: Date | string;
       commits: string | number;
     }>;
 
     return rows.map(row => ({
       email: row.email,
+      accountId: row.account_id ?? null,
       start: new Date(row.bucket_start),
       commits: Number(row.commits),
     }));
@@ -176,18 +203,32 @@ export class ProductivityStore {
       .join('repository', 'repository.id', 'commit.repository_id')
       .whereNotNull('commit.author_email')
       .where('commit.parent_count', '<', 2)
-      .groupBy('commit.author_email', 'repository.slug')
-      .select('commit.author_email as email', 'repository.slug as slug')
+      .groupBy(
+        'commit.author_email',
+        'commit.author_account_id',
+        'repository.slug',
+      )
+      .select(
+        'commit.author_email as email',
+        'commit.author_account_id as account_id',
+        'repository.slug as slug',
+      )
       .count({ commits: '*' });
 
     const rows = (await this.scope(
       query,
       window,
       'commit.committed_at',
-    )) as Array<{ email: string; slug: string; commits: string | number }>;
+    )) as Array<{
+      email: string;
+      account_id: string | null;
+      slug: string;
+      commits: string | number;
+    }>;
 
     return rows.map(row => ({
       email: row.email,
+      accountId: row.account_id ?? null,
       slug: row.slug,
       commits: Number(row.commits),
     }));
@@ -206,8 +247,11 @@ export class ProductivityStore {
     const query = this.db('pull_request')
       .join('repository', 'repository.id', 'pull_request.repository_id')
       .whereNotNull('pull_request.author_name')
-      .groupBy('pull_request.author_name')
-      .select('pull_request.author_name as name')
+      .groupBy('pull_request.author_name', 'pull_request.author_account_id')
+      .select(
+        'pull_request.author_name as name',
+        'pull_request.author_account_id as account_id',
+      )
       .count({ created: '*' })
       .select(
         this.db.raw(
@@ -230,6 +274,7 @@ export class ProductivityStore {
       'pull_request.created_at',
     )) as Array<{
       name: string;
+      account_id: string | null;
       created: string | number;
       merged: string | number;
       avg_merge_hours: string | number | null;
@@ -237,6 +282,7 @@ export class ProductivityStore {
 
     return rows.map(row => ({
       name: row.name,
+      accountId: row.account_id ?? null,
       created: Number(row.created),
       merged: Number(row.merged),
       averageMergeHours:
@@ -247,10 +293,11 @@ export class ProductivityStore {
   /**
    * Pull requests each person took part in, and how many they approved.
    *
-   * Keyed on the participant's display name because Bitbucket supplies no
-   * address for a participant and `/2.0/users/{account_id}` is 403 for this
-   * token. Measured on this estate, every pull request author matched a
-   * registered person by name -- but a participant that fails to match is
+   * Keyed on the participant's display name and account id. Bitbucket
+   * supplies no address for a participant and `/2.0/users/{account_id}` is
+   * 403 for this token, so the name is what the register matches -- and the
+   * account id is what joins a participant to their own commits when the
+   * register does not list them. A participant that matches neither is
    * reported by the caller rather than silently dropped.
    */
   async participation(window: ProductivityWindow): Promise<ParticipationRow[]> {
@@ -262,8 +309,14 @@ export class ProductivityStore {
       )
       .join('repository', 'repository.id', 'pull_request.repository_id')
       .whereNotNull('pull_request_participant.display_name')
-      .groupBy('pull_request_participant.display_name')
-      .select('pull_request_participant.display_name as name')
+      .groupBy(
+        'pull_request_participant.display_name',
+        'pull_request_participant.account_id',
+      )
+      .select(
+        'pull_request_participant.display_name as name',
+        'pull_request_participant.account_id as account_id',
+      )
       .countDistinct({ reviewed: 'pull_request.id' })
       .select(
         this.db.raw(
@@ -279,12 +332,14 @@ export class ProductivityStore {
       'pull_request.created_at',
     )) as Array<{
       name: string;
+      account_id: string | null;
       reviewed: string | number;
       approved: string | number;
     }>;
 
     return rows.map(row => ({
       name: row.name,
+      accountId: row.account_id ?? null,
       reviewed: Number(row.reviewed),
       approved: Number(row.approved),
     }));
@@ -296,17 +351,31 @@ export class ProductivityStore {
       .join('repository', 'repository.id', 'pull_request.repository_id')
       .where('pull_request.state', 'MERGED')
       .whereNotNull('pull_request.closed_by_name')
-      .groupBy('pull_request.closed_by_name')
-      .select('pull_request.closed_by_name as name')
+      .groupBy(
+        'pull_request.closed_by_name',
+        'pull_request.closed_by_account_id',
+      )
+      .select(
+        'pull_request.closed_by_name as name',
+        'pull_request.closed_by_account_id as account_id',
+      )
       .count({ merged: '*' });
 
     const rows = (await this.scope(
       query,
       window,
       'pull_request.created_at',
-    )) as Array<{ name: string; merged: string | number }>;
+    )) as Array<{
+      name: string;
+      account_id: string | null;
+      merged: string | number;
+    }>;
 
-    return rows.map(row => ({ name: row.name, merged: Number(row.merged) }));
+    return rows.map(row => ({
+      name: row.name,
+      accountId: row.account_id ?? null,
+      merged: Number(row.merged),
+    }));
   }
 
   /** Repository slugs with any commit in the window, for the filter list. */
