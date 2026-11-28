@@ -230,9 +230,11 @@ describe('CommitStore', () => {
     });
 
     it('leaves the repository untouched when the write fails', async () => {
-      // A hash-less row passes the lookup but fails the NOT NULL constraint on
-      // insert -- after the stale commit has already been deleted. Only a
-      // transaction brings it back.
+      // A commit whose row cannot be built fails the write after the stale
+      // commit 'b' has already been deleted; only the transaction brings it
+      // back. Failed in code rather than by a database constraint: a test that
+      // expects a constraint violation flakes under the full suite here, with
+      // "Received function did not throw" (see CLAUDE.md), and this one did.
       await commits.insertMany(repositoryId, [
         commit({ hash: 'a' }),
         commit({ hash: 'b' }),
@@ -241,7 +243,7 @@ describe('CommitStore', () => {
       await expect(
         commits.reconcile(repositoryId, [
           commit({ hash: 'a' }),
-          commit({ hash: null as unknown as string }),
+          commit({ hash: 'c', parents: { length: 1 } as unknown as string[] }),
         ]),
       ).rejects.toThrow();
 
