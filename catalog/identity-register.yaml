@@ -11,9 +11,16 @@
 # config wrapped her address in smart quotes (U+201C/U+201D) for 259 of her
 # commits -- no alias entry is needed for that case.
 #
-# Read through fleet.identity.register in app-config.yaml. Edit and restart;
-# no deploy, no migration. Until Entra ID supplies a real directory, this file
-# IS the directory.
+# Read through fleet.identity.register in app-config.yaml at startup: edit and
+# restart locally; on a deployed portal the file is built into the image, so a
+# change needs a release. No migration either way.
+#
+# Since 2026-11-29 this file is no longer the only way onto the Productivity
+# page: someone it does not list appears by themselves, identified by their
+# Bitbucket account. What it still does, and only it can: give people their
+# real names, merge one person's several addresses, and exclude what is not a
+# person (notPeople). A name here wins over Bitbucket's. Until Entra ID
+# supplies a real directory, this file is the directory of record.
 
 # Names are the human's name, not the most-used git config. Generating this
 # file by "most commits wins" produced `shekhar.tanwar`, `Mann140` and

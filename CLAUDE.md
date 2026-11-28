@@ -27,7 +27,7 @@ Target is the organization's **real Bitbucket estate**, not a sandbox.
 | Scorecard       | **7 metrics — the requirement's own set.** All measurable, 100 of 100 |
 | Bands           | **4** — Excellent 90+, Healthy 75+, Needs Attention 60+, At Risk      |
 | Branches        | Divergence measured on its own 6h pass, **not scored**                |
-| Progress        | 1,180 tests, 62 suites, 4 e2e                                         |
+| Progress        | 1,263 tests, 67 suites, 4 e2e                                         |
 | Theme           | Custom, token-driven — `packages/app/src/modules/theme`               |
 
 ### The scorecard, as it stands 2026-09-10
@@ -256,7 +256,8 @@ Other findings:
   people and leave 16 unowned; option B (register, then admin confirmed, then
   commits unconfirmed) changes nobody and flips 19 tags to confirmed. B was
   recommended; the user deferred the decision. The identity register names
-  Amey Sunil Khurdekar `AmeyK`, which no Bitbucket display name matches.
+  Amey Sunil Khurdekar `AmeyK`, which no Bitbucket display name matches
+  (renamed in the register 2026-11-28).
 
 ### Measured 2026-10-14
 
@@ -281,6 +282,39 @@ Other findings:
   20:53 IST** (read from score history), and the catalog's listing on its own
   clock (next 15:04 IST that day). Both move whenever a pass is triggered by
   hand or the pod restarts -- they were at :08 before 12 Oct.
+
+### Measured 2026-11-28
+
+- **Both portals were wrong against Bitbucket, in different places.**
+  Same 90-day window, checked repository by repository: Pratik Nimbalkar on
+  `plugin_backend_flow_v2` live 6 / Bitbucket 30; Shalvi Mishra on
+  `demand-ai-website` live 275, local 276, Bitbucket 310; Mohit Sharma on
+  `billing-sdk` local 3 / Bitbucket 7. Three defects, all fixed in the
+  2026-11-29 release branch (see the conventions below):
+  - **Skipped commits.** Ingestion resumed from the newest stored commit's
+    date, so work merged later with older dates -- feature branches,
+    stage-to-main promotions -- sat behind the cutoff for ever.
+  - **Deleted history kept.** `subscription-center-backend`/`-frontend` were
+    rewritten to one root commit on 2026-10-21; the portal kept 5 and 11.
+  - **Declined pull requests stuck "open".** Only MERGED and OPEN were read,
+    so a pull request seen open and declined later never changed. One on
+    live (Vivek, `oxp-backend`), four locally.
+- **After the fixes, the local portal equals Bitbucket exactly**: 78 of 78
+  person-repository commit counts and 20 of 20 person totals for
+  31 Aug - 28 Nov; open pull requests 13 -> 7, none closed on Bitbucket.
+- **A full refresh is expensive on the shared credential: 847 requests in
+  about four minutes** (commits 156, pull requests 237 including the one-time
+  declined backfill, repository detail 453). Bitbucket allows about 1,000 an
+  hour and the live portal uses the same account, so space manual refreshes
+  and any read-only sweep by an hour.
+- **Commits squashed away are not missing.** Mann Bhandari asked why his
+  total "did not add up": 37 of his commits exist only on branches, written
+  as `Mann140 <bhandarimann633@gmail.com>` and replaced on main by one squash
+  commit per pull request. By design they are not counted.
+- **The identity register listed Bitbucket Pipelines' bot as a person**
+  (25 commits in `oxp-backend`, shown as an engineer) and named Amey Sunil
+  Khurdekar `AmeyK`. Both fixed in the register: the bot is under
+  `notPeople`, the name is the human's.
 
 ### Deprecated endpoints -- CHANGE-2770
 
@@ -474,7 +508,12 @@ override.
   connection-pool theory was wrong and the cause is still unknown. The DDL does
   contain `primary key (resource)`. The test now asserts that DDL instead, which
   is deterministic. If the behavioural form is ever reinstated, expect the
-  flake back.
+  flake back. **It came back 2026-11-28, in a new test**: `CommitStore`'s
+  reconcile rollback test forced a failed write with a NOT NULL violation and
+  flaked the same way in the full run. It now fails the write in code (a
+  malformed row) after the stale commit is deleted. **Any test that relies on
+  the database rejecting a constraint violation is suspect here** -- make the
+  failure happen in code instead.
 - **The unit suite runs on SQLite, so store SQL must be portable.**
   `startFleetTestDatabase` boots `startTestBackend` with no Postgres
   configured, which is why `ProductivityStore`'s `date_trunc` has never been
@@ -635,8 +674,10 @@ card rendered "undefined of 53".`yarn tsc` cannot catch this; only reading
   `CompositeOwnershipResolver`. Entra becomes a fourth at the front of the list.
 - **Commit history is ingested in full, not windowed.** Changed in step 26: the
   first pass reaches back through everything. **Actual measured cost: 3,654
-  commits in 115 requests** for the whole estate, paid once -- the incremental
-  watermark keeps every later pass at 95 requests. (My pre-build estimate of
+  commits in 115 requests** for the whole estate, paid once. (The incremental
+  watermark that kept later passes at 95 requests is gone since 2026-11-29:
+  every pass now reads the whole branch, ~156 requests -- see the next note.)
+  (My pre-build estimate of
   ~18,700 commits / ~344 requests was 5x too high: it extrapolated from a
   sample weighted towards the busiest repositories. The real mean is 38 commits
   per repository, not 197.) History reaches back to **2024-11-29** and reveals
@@ -649,11 +690,21 @@ card rendered "undefined of 53".`yarn tsc` cannot catch this; only reading
   the 95 moved**. Every metric windows explicitly through `activitySince` and
   friends, and `CommitStore.count` is used nowhere in production. `lifetime()`
   exposes the all-time facts separately.
-- **A backfill only reaches repositories with nothing stored.** `since = known
-?? windowStart`, so a repository already holding commits resumes from its
-  watermark and never acquires older history. Deepening the window therefore
-  needs `DELETE FROM commit` before the pass, or 47 of 95 keep only what they
-  had -- which is exactly what happened on the first attempt.
+- **Every pass reads each repository's whole default branch and reconciles the
+  stored commits to it** (`listBranchHistory` + `CommitStore.reconcile`), since
+  2026-11-29. The date watermark it replaced (`since = latestCommitAt`) stopped
+  at the first commit dated at or before the newest one stored, so anything
+  merged later with an older date was never read -- 208 commits across the
+  estate on the first local pass after the fix -- and nothing was ever removed.
+  **A commit is removed only on a complete read that returned at least one
+  commit**: `BranchHistory.complete` is false when the 50-page limit cut the
+  walk short, and a failed or empty read never reaches `reconcile`. Removal
+  and insertion share one transaction, removal first, because a scoring pass
+  can fire mid-write and its rows are permanent. Each guard has a test that
+  fails when the guard is removed. With `fleet.commitWindowDays` set (no
+  environment sets it) each pass re-reads that window from its start and
+  removes nothing. **The first refresh after a release heals a database**;
+  there is no repair script.
 - **Recency is two metrics, not one, and they must read different
   timestamps.** "Main branch is up to date" and "Active development" have the
   same 30/60/90 day boundaries, and measuring both from one timestamp would
@@ -1229,12 +1280,13 @@ connection`, which took `/api/catalog` down to 404 and left every page in the
   is populated on every merged PR sampled; `first_approval_at` comes from
   `participants.participated_on`, present on all 122 of 177 sampled PRs that
   carried an approval.
-  **The scoring windows still filter on it, and that is an open defect.**
-  `PullRequestStore.reviewSummary` and `sizeSummary` select merged pull
-  requests with `updated_at >= since`, so one merged 120 days ago but
-  commented on last week still counts toward code review and pull request
-  size for 90 more days. `closed_at` is stored and is the right field.
-  Found reading the code 2026-10-12; not fixed, not measured.
+  **The scoring windows filtered on it until 2026-11-29** (found 2026-10-12):
+  `reviewSummary` and `sizeSummary` selected merged pull requests with
+  `updated_at >= since`, so one merged 120 days ago but commented on last
+  week counted toward code review and pull request size again. They select on
+  `closed_at` now (`mergedSince`), falling back to `updated_at` only where
+  `closed_at` is null. On the 2026-11-28 local data the two rules selected
+  identical pull requests in every repository, so no score moved.
 - **A cancelled pipeline run is not a failed one.** `STOPPED` and `EXPIRED`
   runs are counted separately and excluded from the success-rate denominator.
   Until step 23 they were lumped into `failed` and scored as failures, which
@@ -1322,7 +1374,11 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   resolver did, so the window it _reported_ drifted from the window it
   _queried_ whenever the caller's `now` was not that instant. It passed for a
   day and broke when the date rolled over. `windowDays` is a parameter now, and
-  a test pins it.
+  a test pins it. **The router did too, and it cost seven tests**:
+  `router.test.ts` seeds fixtures dated around 2026-08-21, the router measured
+  its 90-day windows from the wall clock, and on 2026-11-19 the fixtures aged
+  out with no code change. `createRouter` takes an optional `now` (default the
+  wall clock) and the tests pass the fixtures' date.
 - **The classifier claims only what the evidence carries.** `spec.type` and
   `spec.lifecycle` were hardcoded `service` / `unknown` on all 95 repositories
   until step 22. Now derived: a front-end framework wins over Docker (most
@@ -2210,11 +2266,48 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   that genuinely had none. Same lesson as `merge_commit.hash`: the field is
   there if the selector asks.
 - **Commits and pull requests identify people differently, and the register
-  bridges them.** A commit carries an address and an unreliable name; a pull
-  request carries a display name and an account id but **no address**, because
-  `/2.0/users/{account_id}` is 403. So `ProductivityService` resolves commits by
-  address and pull requests by normalised name onto one person. Measured: **332
-  of 332 pull request authors matched**, and all 29 commit addresses resolve.
+  bridges them -- then the Bitbucket account id.** A commit carries an address
+  and an unreliable name; a pull request carries a display name and **no
+  address**, because `/2.0/users/{account_id}` is 403. Both carry the same
+  account id. `productivity/engineerDirectory.ts` resolves every row: register
+  first (by address for commits, by normalised name for pull requests), then
+  the account id, otherwise unattributed. Since 2026-11-29 **someone the
+  register does not list appears by themselves** under their Bitbucket display
+  name, keyed `bitbucket-<account>` -- no register edit, no release.
+  Measured: 17 of 19 commit addresses carry an account id on every commit, and
+  every pull request author and participant carries one.
+  An account is **linked** to a registered person through their registered
+  addresses or their registered name on a pull request, which keeps them one
+  row from a new laptop's address or under a different Bitbucket name. An
+  account linked to two different people identifies neither (logged), and
+  `@bots.bitbucket.org` addresses never get a row. The register still names
+  people, merges addresses and excludes `notPeople`; a name in it wins over
+  Bitbucket's. The page marks nobody as unregistered (product owner's choice);
+  `EngineerProductivity.unregistered` exists in the response only.
+- **Productivity counts no merge commits** (decided 2026-11-29). The commit
+  total, the monthly trend and the last-commit date leave merges out, as the
+  repository list under each row and every other count on the portal already
+  did. Before, Brijesh Gupta read 796 above a list adding up to 662 -- the 134
+  between them all merges. It moved the local 90-day total 2,209 to 1,992,
+  mostly Shalvi Mishra (350 to 219) and Subham Jain (180 to 120), who merge
+  main into their branches often; squash-merged work is unaffected. "Repos"
+  is the number of repositories in that list, not the larger of a person's
+  addresses' counts (Mann Bhandari read 3 above a list of 4).
+- **Declined pull requests count as created and reviewed** (decided
+  2026-11-29): every state is ingested, anything still stored open that the
+  incremental read did not return is re-read by id, and declined/superseded
+  pull requests were read in full **once** per workspace (`sync_state`
+  `pull-requests-declined:<workspace>`, recorded only by a pass with no failed
+  repository -- so one network blip means the ~115-request backfill runs
+  again next pass). Merged figures and the merge-time average stay merged-only.
+- **The page has an "All time" period** (since 2026-11-29), last in the row;
+  "Last 90 days" stays the default. Every other window ends within two
+  quarters, so older work -- Mann Bhandari's May and June repositories -- had
+  no way onto the page. Monthly chart labels carry the year.
+- **A dropped connection fails a repository.** `BitbucketCloudClient` retries
+  429 and 5xx but not `fetch failed` (no response at all), so one network blip
+  fails one repository for that pass: seen 2026-11-28 on `plugin_count`.
+  Pre-existing; not changed.
 - **`RegisteredEngineer.email` is optional, because reviewing is not
   committing.** `Saideep Narayan Avhad` reviews pull requests and has never
   committed, so there is no address to key them on -- found by the pass
@@ -2600,17 +2693,20 @@ docker exec -it backstage-postgres psql -U backstage -c "\l"
 
 ### Closed
 
-|     | Decision          | Outcome                                                                                                                              |
-| --- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Bitbucket flavour | **Cloud** (Pipelines is Cloud-only)                                                                                                  |
-| 4   | CI/CD system      | **Bitbucket Pipelines** — same API, same credentials, same quota                                                                     |
-| —   | Dev database      | Postgres 16 in Docker; managed Postgres for production                                                                               |
-| —   | Auth sequencing   | Entra ID deferred to the **end** of the build                                                                                        |
-| —   | Config placement  | Postgres in `app-config.yaml` with `${...}`; values in `app-config.local.yaml`                                                       |
-| 9   | §9 numbering gap  | **Not a requirement** — confirmed by the product owner; do not track it                                                              |
-| 2   | Score bands       | **Four, specified:** Excellent 90-100, Healthy 75-89, Needs Attention 60-74, At Risk <60                                             |
-| —   | Scorecard metrics | **The requirement's seven rules only**, at its weights. Contributors / pipeline / ownership unregistered 2026-09-09                  |
-| 11  | PR size statistic | **Median**, not the specification's mean — the mean scored release mechanics, not review burden. Set in `app-config.yaml` 2026-09-10 |
+|     | Decision            | Outcome                                                                                                                              |
+| --- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Bitbucket flavour   | **Cloud** (Pipelines is Cloud-only)                                                                                                  |
+| 4   | CI/CD system        | **Bitbucket Pipelines** — same API, same credentials, same quota                                                                     |
+| —   | Dev database        | Postgres 16 in Docker; managed Postgres for production                                                                               |
+| —   | Auth sequencing     | Entra ID deferred to the **end** of the build                                                                                        |
+| —   | Config placement    | Postgres in `app-config.yaml` with `${...}`; values in `app-config.local.yaml`                                                       |
+| 9   | §9 numbering gap    | **Not a requirement** — confirmed by the product owner; do not track it                                                              |
+| 2   | Score bands         | **Four, specified:** Excellent 90-100, Healthy 75-89, Needs Attention 60-74, At Risk <60                                             |
+| —   | Scorecard metrics   | **The requirement's seven rules only**, at its weights. Contributors / pipeline / ownership unregistered 2026-09-09                  |
+| 11  | PR size statistic   | **Median**, not the specification's mean — the mean scored release mechanics, not review burden. Set in `app-config.yaml` 2026-09-10 |
+| —   | Unregistered people | **Shown automatically**, identified by Bitbucket account; no "not in register" marker on the page (2026-11-29)                       |
+| —   | Merge commits       | **Not counted** on the Productivity page: total, trend and last-commit date all exclude them (2026-11-29)                            |
+| —   | Declined PRs        | **Count** as "PRs created" and "Reviewed"; merged figures stay merged-only (2026-11-29)                                              |
 
 ### Open
 
