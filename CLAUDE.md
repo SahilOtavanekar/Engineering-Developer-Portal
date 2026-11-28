@@ -698,7 +698,9 @@ card rendered "undefined of 53".`yarn tsc` cannot catch this; only reading
   estate on the first local pass after the fix -- and nothing was ever removed.
   **A commit is removed only on a complete read that returned at least one
   commit**: `BranchHistory.complete` is false when the 50-page limit cut the
-  walk short, and a failed or empty read never reaches `reconcile`. Removal
+  walk short **or a page after the first answered 404** (the branch moved
+  mid-read; only a first-page 404 means "empty"), and a failed or empty read
+  never reaches `reconcile`. Removal
   and insertion share one transaction, removal first, because a scoring pass
   can fire mid-write and its rows are permanent. Each guard has a test that
   fails when the guard is removed. With `fleet.commitWindowDays` set (no
@@ -2280,7 +2282,10 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   addresses or their registered name on a pull request, which keeps them one
   row from a new laptop's address or under a different Bitbucket name. An
   account linked to two different people identifies neither (logged), and
-  `@bots.bitbucket.org` addresses never get a row. The register still names
+  `@bots.bitbucket.org` addresses never get a row -- **nor does their account
+  on a pull request**, which carries no address: accounts seen on a bot or
+  `notPeople` address are excluded outright, not reported as unattributed
+  (`excludesAccount`; the review caught the pull-request side open). The register still names
   people, merges addresses and excludes `notPeople`; a name in it wins over
   Bitbucket's. The page marks nobody as unregistered (product owner's choice);
   `EngineerProductivity.unregistered` exists in the response only.
@@ -2297,9 +2302,11 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   2026-11-29): every state is ingested, anything still stored open that the
   incremental read did not return is re-read by id, and declined/superseded
   pull requests were read in full **once** per workspace (`sync_state`
-  `pull-requests-declined:<workspace>`, recorded only by a pass with no failed
-  repository -- so one network blip means the ~115-request backfill runs
-  again next pass). Merged figures and the merge-time average stay merged-only.
+  `pull-requests-declined:<workspace>:<slug>` per repository, then
+  `pull-requests-declined:<workspace>` once every live repository is done --
+  so a failed repository repeats only its own read, not the whole ~115-request
+  backfill; the review caught that the first version repeated it all).
+  Merged figures and the merge-time average stay merged-only.
 - **The page has an "All time" period** (since 2026-11-29), last in the row;
   "Last 90 days" stays the default. Every other window ends within two
   quarters, so older work -- Mann Bhandari's May and June repositories -- had
