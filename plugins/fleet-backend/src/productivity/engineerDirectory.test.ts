@@ -182,6 +182,25 @@ describe('buildEngineerDirectory', () => {
     });
   });
 
+  it('never turns a bot account seen on a pull request into an engineer', () => {
+    // The commit side refuses the bot by its address; a pull request carries
+    // no address, only the same account id.
+    const d = dir(
+      [c('7gxtj5eq@bots.bitbucket.org', 'acc-bot')],
+      [{ name: 'Bitbucket Pipeline', accountId: 'acc-bot' }],
+    );
+
+    expect(d.forPullRequest('Bitbucket Pipeline', 'acc-bot')).toBeUndefined();
+    expect(d.excludesAccount('acc-bot')).toBe(true);
+  });
+
+  it('excludes the account of an address the register says is not a person', () => {
+    const d = dir([c('noreply@anthropic.com', 'acc-ai')]);
+
+    expect(d.excludesAccount('acc-ai')).toBe(true);
+    expect(d.forPullRequest('Claude', 'acc-ai')).toBeUndefined();
+  });
+
   it('attributes every commit of an address to its account when only some carry the id', () => {
     // Commits made before the address was linked to the account carry no id.
     const d = dir([c('jg@x.co', 'acc-jg'), c('jg@x.co', null)]);

@@ -519,6 +519,31 @@ describe('ProductivityService', () => {
     });
   });
 
+  it('leaves a bot pull request out of the figures and off the unattributed line', async () => {
+    // Bitbucket Pipelines' account merging pull requests: not a person, and
+    // nothing anyone could fix by editing the register.
+    const result = await service(
+      stubStore({
+        commits: [
+          {
+            email: '7gxtj5eq@bots.bitbucket.org',
+            accountId: 'acc-bot',
+            name: 'Bitbucket Pipeline',
+            commits: 3,
+            repositories: 1,
+            lastCommitAt: null,
+          },
+        ],
+        mergedBy: [
+          { name: 'Bitbucket Pipeline', accountId: 'acc-bot', merged: 4 },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers).toEqual([]);
+    expect(result.unattributed.pullRequestNames).toEqual([]);
+  });
+
   it("counts repositories across all of a person's addresses", async () => {
     // Mann Bhandari, all time, measured 2026-11-28: the page said Repos 3 beside
     // a list naming 4, because it took the larger of his two addresses' counts.

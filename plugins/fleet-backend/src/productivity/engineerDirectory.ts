@@ -53,6 +53,12 @@ export type CommitAttribution =
 export interface EngineerDirectory {
   forCommit(email: string, accountId: string | null): CommitAttribution;
   forPullRequest(name: string, accountId: string | null): Engineer | undefined;
+  /**
+   * Whether an account belongs to something that is not a person -- a bot or
+   * a `notPeople` address. Its pull requests are left out entirely rather
+   * than reported as unattributed: there is nobody to add to the register.
+   */
+  excludesAccount(accountId: string | null): boolean;
 }
 
 /** A stable key for someone known only by their Bitbucket account id. */
@@ -112,10 +118,23 @@ export function buildEngineerDirectory(options: {
     }
   };
 
+  const isMachine = (email: string) =>
+    isNotAPerson(register, email) ||
+    normaliseAddress(email).endsWith(BITBUCKET_BOT_DOMAIN);
+
+  // Accounts seen on a bot or `notPeople` address. A pull request carries no
+  // address, only this id, so without it a bot merging pull requests would
+  // become an engineer of its own.
+  const machineAccounts = new Set<string>();
+
   // null marks an address seen with two different accounts.
   const accountByAddress = new Map<string, string | null>();
   for (const identity of commits) {
     if (!identity.accountId) continue;
+    if (isMachine(identity.email)) {
+      machineAccounts.add(identity.accountId);
+      continue;
+    }
     const person = resolveEngineer(register, identity.email);
     if (person) link(identity.accountId, person);
 
@@ -180,6 +199,14 @@ export function buildEngineerDirectory(options: {
     return person ? asEngineer(person) : undefined;
   };
 
+  // A registered person's link wins: an account the register names is a human.
+  const excludesAccount = (accountId: string | null) =>
+    Boolean(
+      accountId &&
+        machineAccounts.has(accountId) &&
+        !registeredByAccount.get(accountId),
+    );
+
   return {
     forCommit(email, accountId) {
       if (isNotAPerson(register, email)) return { kind: 'not-a-person' };
@@ -191,6 +218,7 @@ export function buildEngineerDirectory(options: {
         return { kind: 'unattributed' };
 
       const account = accountId ?? accountByAddress.get(address) ?? null;
+      if (excludesAccount(account)) return { kind: 'not-a-person' };
       const engineer = account ? byAccount(account) : undefined;
       return engineer
         ? { kind: 'engineer', engineer }
@@ -200,6 +228,7 @@ export function buildEngineerDirectory(options: {
     forPullRequest(name, accountId) {
       const linked = accountId ? registeredByAccount.get(accountId) : undefined;
       if (linked) return asEngineer(linked);
+      if (excludesAccount(accountId)) return undefined;
 
       const person = byName.get(normaliseName(name));
       if (person) return asEngineer(person);
@@ -207,5 +236,7 @@ export function buildEngineerDirectory(options: {
       if (!accountId || registeredByAccount.has(accountId)) return undefined;
       return forAccount(accountId);
     },
+
+    excludesAccount,
   };
 }

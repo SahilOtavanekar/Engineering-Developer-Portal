@@ -192,6 +192,9 @@ export class ProductivityService {
       name: string,
       accountId: string | null | undefined,
     ) => {
+      // A bot's pull requests are nobody's: left out, not reported, since
+      // there is no one to add to the register.
+      if (directory.excludesAccount(accountId ?? null)) return undefined;
       const person = directory.forPullRequest(name, accountId ?? null);
       if (!person) unknownNames.add(name);
       return person;
