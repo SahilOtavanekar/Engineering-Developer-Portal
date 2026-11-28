@@ -18,7 +18,12 @@ export interface PullRequestIngestionServiceOptions {
 
 export interface PullRequestIngestionSummary {
   repositories: number;
+  /** Written by the incremental read. */
   pullRequestsWritten: number;
+  /** Pull requests stored open that the incremental read did not return, re-read by id. */
+  rechecked: number;
+  /** Written by the one-time read of declined and superseded pull requests. */
+  declinedBackfilled: number;
   failures: number;
   requests: number;
 }
@@ -31,6 +36,18 @@ const DEFAULT_WINDOW_DAYS = 90;
  * Incremental on `updated_on`: each repository resumes from the newest update
  * already stored. Open pull requests are therefore re-read whenever they change,
  * which is what keeps their approval counts current without a full re-scan.
+ *
+ * Every state is read, declined and superseded included. Until 2026-11-29 only
+ * merged and open ones were, so a pull request seen open and declined later
+ * was never re-read and stayed "open" for ever -- counted as created by its
+ * author and reviewed by its participants (measured: one on the live portal,
+ * four locally). Two things close that for good:
+ *
+ * - anything still stored open that the incremental read did not return is
+ *   re-read by id, which catches a decline older than the watermark;
+ * - declined and superseded pull requests are read in full **once** per
+ *   workspace (`declinedBackfillKey`), so the declines that happened before
+ *   this change are counted too.
  */
 export class PullRequestIngestionService {
   private readonly client: BitbucketClient;
@@ -53,6 +70,11 @@ export class PullRequestIngestionService {
     return `pull-requests:${workspace}`;
   }
 
+  /** Records that the one-time read of declined pull requests has run. */
+  static declinedBackfillKey(workspace: string): string {
+    return `pull-requests-declined:${workspace}`;
+  }
+
   async ingest(
     workspace: string,
     now: Date = new Date(),
@@ -66,7 +88,15 @@ export class PullRequestIngestionService {
     );
 
     let written = 0;
+    let rechecked = 0;
+    let declinedBackfilled = 0;
     let failures = 0;
+
+    const backfillKey =
+      PullRequestIngestionService.declinedBackfillKey(workspace);
+    const backfillDone = Boolean(
+      (await this.syncState.get(backfillKey))?.last_success_at,
+    );
 
     try {
       const live = await this.repositories.listLive(workspace);
@@ -82,6 +112,34 @@ export class PullRequestIngestionService {
             { since },
           );
           written += await this.pullRequests.upsertMany(repository.id, fetched);
+
+          if (!backfillDone) {
+            const declined = await this.client.listPullRequests(
+              workspace,
+              repository.slug,
+              { states: ['DECLINED', 'SUPERSEDED'] },
+            );
+            declinedBackfilled += await this.pullRequests.upsertMany(
+              repository.id,
+              declined,
+            );
+          }
+
+          // Still open here but not returned: it may have been declined before
+          // the watermark. One request per repository that has any.
+          const returned = new Set(fetched.map(pr => pr.id));
+          const stale = (
+            await this.pullRequests.openPullRequestIds(repository.id)
+          ).filter(id => !returned.has(id));
+          if (stale.length > 0) {
+            const current = await this.client.listPullRequests(
+              workspace,
+              repository.slug,
+              { ids: stale },
+            );
+            await this.pullRequests.upsertMany(repository.id, current);
+            rechecked += stale.length;
+          }
         } catch (error) {
           // The quota belongs to the credential, so every remaining
           // repository would get the same 429: stop the pass instead.
@@ -98,6 +156,8 @@ export class PullRequestIngestionService {
       const summary: PullRequestIngestionSummary = {
         repositories: live.length,
         pullRequestsWritten: written,
+        rechecked,
+        declinedBackfilled,
         failures,
         requests: this.client.requestCount - startedRequests,
       };
@@ -107,6 +167,10 @@ export class PullRequestIngestionService {
           cursor: now.toISOString(),
           now,
         });
+        // Only a pass every repository finished counts as the backfill: one
+        // that failed somewhere tries the whole read again next time.
+        if (!backfillDone)
+          await this.syncState.recordSuccess(backfillKey, { now });
       } else {
         await this.syncState.recordFailure(
           resource,
@@ -115,9 +179,13 @@ export class PullRequestIngestionService {
         );
       }
 
+      const backfill = backfillDone
+        ? ''
+        : `, ${summary.declinedBackfilled} declined backfilled`;
       this.logger.info(
         `Pull request sync for '${workspace}': ${summary.pullRequestsWritten} ` +
-          `written across ${summary.repositories} repositories ` +
+          `written, ${summary.rechecked} still-open re-checked${backfill} ` +
+          `across ${summary.repositories} repositories ` +
           `(${summary.failures} failed) using ${summary.requests} request(s)`,
       );
       return summary;

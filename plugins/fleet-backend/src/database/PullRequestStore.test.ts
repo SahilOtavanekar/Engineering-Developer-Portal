@@ -480,4 +480,16 @@ describe('PullRequestStore.reviewSummary', () => {
       medianReviewHours: undefined,
     });
   });
+
+  it('lists the ids of pull requests stored open', async () => {
+    await pullRequests.upsertMany(repositoryId, [
+      pr({ id: 1, state: 'OPEN' }),
+      pr({ id: 2, state: 'MERGED' }),
+      pr({ id: 3, state: 'OPEN' }),
+    ]);
+
+    expect(
+      (await pullRequests.openPullRequestIds(repositoryId)).sort(),
+    ).toEqual([1, 3]);
+  });
 });

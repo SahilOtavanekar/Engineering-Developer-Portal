@@ -266,6 +266,17 @@ export class PullRequestStore {
     return latest ? new Date(latest) : null;
   }
 
+  /**
+   * Bitbucket ids of the repository's pull requests stored open -- the ones
+   * to re-check, since a decline older than the watermark is never re-read.
+   */
+  async openPullRequestIds(repositoryId: number): Promise<number[]> {
+    const ids = await this.db('pull_request')
+      .where({ repository_id: repositoryId, state: 'OPEN' })
+      .pluck('pr_id');
+    return ids.map(Number);
+  }
+
   async count(repositoryId: number): Promise<number> {
     const row = await this.db('pull_request')
       .where({ repository_id: repositoryId })

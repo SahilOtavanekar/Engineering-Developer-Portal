@@ -230,6 +230,96 @@ describe('PullRequestIngestionService', () => {
     expect(Number(state!.consecutive_failures)).toBe(1);
   });
 
+  describe('declines', () => {
+    const T0 = new Date('2026-08-01T00:00:00.000Z');
+    const T1 = new Date('2026-08-10T00:00:00.000Z');
+    const T2 = new Date('2026-08-20T00:00:00.000Z');
+    const AGO = new Date('2025-08-01T00:00:00.000Z');
+
+    const one = (id: number, state: string, updatedAt: Date) => ({
+      ...FakeBitbucketClient.generatePullRequests(0, 1, updatedAt, state)[0],
+      id,
+      createdAt: new Date(updatedAt.getTime() - 3_600_000).toISOString(),
+      updatedAt: updatedAt.toISOString(),
+    });
+
+    const storedState = async (prId: number) =>
+      (await db.client('pull_request').where({ pr_id: prId }).first())?.state;
+
+    /** Marks the one-time declined backfill as already done. */
+    const backfilled = () =>
+      syncState.recordSuccess(
+        PullRequestIngestionService.declinedBackfillKey('demandai'),
+        { now: NOW },
+      );
+
+    it('stores a pull request declined after it was first seen open', async () => {
+      await seed('alpha');
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [one(1, 'OPEN', T1)]);
+      const service = build(client);
+      await service.ingest('demandai', NOW);
+      client.withPullRequests('demandai', 'alpha', [one(1, 'DECLINED', T2)]);
+
+      await service.ingest('demandai', LATER);
+
+      expect(await storedState(1)).toBe('DECLINED');
+    });
+
+    it('repairs a pull request stuck open from before declines were fetched', async () => {
+      // crm #38: stored open, declined later, and the decline is older than
+      // everything else stored -- the incremental read never comes back to it.
+      const id = await seed('alpha');
+      await backfilled();
+      await pullRequests.upsertMany(id, [
+        one(1, 'OPEN', T0),
+        one(2, 'MERGED', T2),
+      ]);
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [
+        one(1, 'DECLINED', T1),
+        one(2, 'MERGED', T2),
+      ]);
+
+      const summary = await build(client).ingest('demandai', NOW);
+
+      expect(await storedState(1)).toBe('DECLINED');
+      expect(summary.rechecked).toBe(1);
+    });
+
+    it('leaves a stored open pull request alone when Bitbucket no longer returns it', async () => {
+      const id = await seed('alpha');
+      await backfilled();
+      await pullRequests.upsertMany(id, [one(1, 'OPEN', T0)]);
+      const client = new FakeBitbucketClient([repository('alpha')]);
+
+      const summary = await build(client).ingest('demandai', NOW);
+
+      expect(await storedState(1)).toBe('OPEN');
+      expect(summary.failures).toBe(0);
+    });
+
+    it('backfills declined pull requests once', async () => {
+      // Declined a year ago: older than any incremental window.
+      await seed('alpha');
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [one(5, 'DECLINED', AGO)]);
+      const service = build(client);
+      const first = await service.ingest('demandai', NOW);
+      expect(await storedState(5)).toBe('DECLINED');
+      expect(first.declinedBackfilled).toBe(1);
+
+      const before = client.requestCount;
+      await service.ingest('demandai', LATER);
+
+      // The incremental read only: no second backfill, nothing to re-check.
+      expect(client.requestCount - before).toBe(1);
+    });
+  });
+
   it('names its sync_state resource per workspace', () => {
     expect(PullRequestIngestionService.resourceKey('demandai')).toBe(
       'pull-requests:demandai',

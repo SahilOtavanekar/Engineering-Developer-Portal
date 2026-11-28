@@ -157,4 +157,36 @@ describe('ProductivityStore', () => {
       { name: 'Ann', accountId: 'acc-ann', merged: 1 },
     ]);
   });
+
+  // Last, because it adds a pull request the tests above do not expect.
+  it('counts a declined pull request someone took part in', async () => {
+    // Decided 2026-11-29: a declined pull request still took review work.
+    const repositories = new RepositoryStore(db.client);
+    const stored = await repositories.findByEntityRef(
+      'component:default/oxp-backend',
+    );
+    await new PullRequestStore(db.client).upsertMany(stored!.id, [
+      {
+        ...mergedPullRequest(),
+        id: 2,
+        state: 'DECLINED',
+        closedAt: undefined,
+        approvalCount: 0,
+        participants: [
+          {
+            accountId: 'acc-ann',
+            displayName: 'Ann',
+            role: 'REVIEWER',
+            approved: false,
+          },
+        ],
+        closedByAccountId: undefined,
+        closedByName: undefined,
+      },
+    ]);
+
+    expect(await store.participation(window)).toEqual([
+      { name: 'Ann', accountId: 'acc-ann', reviewed: 2, approved: 1 },
+    ]);
+  });
 });
