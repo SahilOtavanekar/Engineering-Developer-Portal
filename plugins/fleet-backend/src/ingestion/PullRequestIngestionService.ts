@@ -75,6 +75,18 @@ export class PullRequestIngestionService {
     return `pull-requests-declined:${workspace}`;
   }
 
+  /**
+   * Records it for one repository, so a pass where some repository failed
+   * repeats the read for that repository alone -- not the whole ~115-request
+   * backfill, which one dropped connection was enough to trigger.
+   */
+  static declinedBackfillRepositoryKey(
+    workspace: string,
+    slug: string,
+  ): string {
+    return `pull-requests-declined:${workspace}:${slug}`;
+  }
+
   async ingest(
     workspace: string,
     now: Date = new Date(),
@@ -90,6 +102,7 @@ export class PullRequestIngestionService {
     let written = 0;
     let rechecked = 0;
     let declinedBackfilled = 0;
+    let backfilledRepositories = 0;
     let failures = 0;
 
     const backfillKey =
@@ -114,15 +127,24 @@ export class PullRequestIngestionService {
           written += await this.pullRequests.upsertMany(repository.id, fetched);
 
           if (!backfillDone) {
-            const declined = await this.client.listPullRequests(
-              workspace,
-              repository.slug,
-              { states: ['DECLINED', 'SUPERSEDED'] },
-            );
-            declinedBackfilled += await this.pullRequests.upsertMany(
-              repository.id,
-              declined,
-            );
+            const repositoryKey =
+              PullRequestIngestionService.declinedBackfillRepositoryKey(
+                workspace,
+                repository.slug,
+              );
+            if (!(await this.syncState.get(repositoryKey))?.last_success_at) {
+              const declined = await this.client.listPullRequests(
+                workspace,
+                repository.slug,
+                { states: ['DECLINED', 'SUPERSEDED'] },
+              );
+              declinedBackfilled += await this.pullRequests.upsertMany(
+                repository.id,
+                declined,
+              );
+              await this.syncState.recordSuccess(repositoryKey, { now });
+            }
+            backfilledRepositories++;
           }
 
           // Still open here but not returned: it may have been declined before
@@ -162,15 +184,18 @@ export class PullRequestIngestionService {
         requests: this.client.requestCount - startedRequests,
       };
 
+      // Done for the workspace once every live repository has been read,
+      // whether in this pass or an earlier one; later passes skip the
+      // per-repository lookups.
+      if (!backfillDone && backfilledRepositories === live.length) {
+        await this.syncState.recordSuccess(backfillKey, { now });
+      }
+
       if (failures === 0) {
         await this.syncState.recordSuccess(resource, {
           cursor: now.toISOString(),
           now,
         });
-        // Only a pass every repository finished counts as the backfill: one
-        // that failed somewhere tries the whole read again next time.
-        if (!backfillDone)
-          await this.syncState.recordSuccess(backfillKey, { now });
       } else {
         await this.syncState.recordFailure(
           resource,

@@ -301,6 +301,39 @@ describe('PullRequestIngestionService', () => {
       expect(summary.failures).toBe(0);
     });
 
+    it('retries the declined backfill only for the repository whose read failed', async () => {
+      // One dropped connection used to cost the whole ~115-request backfill
+      // again on the next refresh.
+      await repositories.syncWorkspace(
+        'demandai',
+        [repository('alpha'), repository('beta')],
+        NOW,
+      );
+      const backfillReads: string[] = [];
+      let betaFails = true;
+      const client = stubBitbucketClient({
+        listPullRequests: async (_w, slug, options) => {
+          if (options?.states) {
+            backfillReads.push(slug);
+            if (slug === 'beta' && betaFails) {
+              betaFails = false;
+              throw new Error('fetch failed');
+            }
+          }
+          return [];
+        },
+      });
+      const service = build(client);
+
+      const first = await service.ingest('demandai', NOW);
+      const second = await service.ingest('demandai', LATER);
+      await service.ingest('demandai', LATER);
+
+      expect(first.failures).toBe(1);
+      expect(second.failures).toBe(0);
+      expect(backfillReads).toEqual(['alpha', 'beta', 'beta']);
+    });
+
     it('backfills declined pull requests once', async () => {
       // Declined a year ago: older than any incremental window.
       await seed('alpha');
