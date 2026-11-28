@@ -104,12 +104,22 @@ export class ProductivityStore {
     return query;
   }
 
+  /**
+   * Commits per author, **merges excluded**, as everywhere else on the portal.
+   *
+   * A merge commit joins two histories and adds no work of its own. Until
+   * 2026-11-29 this query counted them while the repository list under each
+   * row did not, so Brijesh Gupta read 796 commits above a list adding up to
+   * 662 -- the 134 between them all merges. The last-commit date follows the
+   * same rule: a person's last own change, not their last merge.
+   */
   async commitsByAuthor(
     window: ProductivityWindow,
   ): Promise<CommitsByAuthorRow[]> {
     const query = this.db('commit')
       .join('repository', 'repository.id', 'commit.repository_id')
       .whereNotNull('commit.author_email')
+      .where('commit.parent_count', '<', 2)
       .groupBy('commit.author_email', 'commit.author_account_id')
       .select(
         'commit.author_email as email',
@@ -144,7 +154,8 @@ export class ProductivityStore {
   }
 
   /**
-   * Commits per author per month.
+   * Commits per author per month, merges excluded so the chart adds up to the
+   * row's total.
    *
    * `date_trunc` rather than formatting to a string: the caller needs to sort
    * and bucket these, and '2026-1' sorts after '2026-10' as text.
@@ -161,6 +172,7 @@ export class ProductivityStore {
     const query = this.db('commit')
       .join('repository', 'repository.id', 'commit.repository_id')
       .whereNotNull('commit.author_email')
+      .where('commit.parent_count', '<', 2)
       .groupBy('commit.author_email', 'commit.author_account_id')
       .groupByRaw(truncated)
       .select(

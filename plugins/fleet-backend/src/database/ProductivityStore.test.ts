@@ -97,6 +97,10 @@ describe('ProductivityStore', () => {
       // The same address with no account: Bitbucket had not linked it yet.
       commit('c3', 'jo@x.co', 'Jo Bloggs'),
       commit('c4', 'ann@x.co', 'Ann', 'acc-ann'),
+      // A merge: joins two histories, adds no work of Jo's own. Counted
+      // nowhere on the page (decided 2026-11-29), so every expectation below
+      // is as if it were absent.
+      { ...commit('m1', 'jo@x.co', 'Jo Bloggs', 'acc-jo'), parentCount: 2 },
     ]);
     await new PullRequestStore(db.client).upsertMany(repositoryId, [
       mergedPullRequest(),
