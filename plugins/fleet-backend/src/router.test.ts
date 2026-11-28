@@ -86,6 +86,9 @@ describe('createRouter', () => {
         authorize: async () => [{ result }],
       }),
       logger: mockServices.logger.mock(),
+      // The fixtures are dated around NOW; measured from the real date they
+      // fall out of every window and the facts come back empty.
+      now: () => NOW,
     });
     return express().use(router);
   }
