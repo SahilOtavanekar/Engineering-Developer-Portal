@@ -444,10 +444,10 @@ export class BitbucketCloudClient implements BitbucketClient {
   }
 
   /**
-   * Pages through a branch newest first. `complete` is false only when the
-   * page limit cut the walk short with a `next` link still pending -- a
-   * cutoff reached, a last page, or a 404 all mean the read saw what it asked
-   * for.
+   * Pages through a branch newest first. `complete` is false when the walk
+   * was cut short: the page limit reached with a `next` link still pending,
+   * or a 404 after the first page. A cutoff reached, a last page, or a 404 on
+   * the first page all mean the read saw what it asked for.
    */
   private async walkCommits(
     workspace: string,
@@ -477,9 +477,12 @@ export class BitbucketCloudClient implements BitbucketClient {
         response = await this.request(url);
       } catch (error) {
         // An empty repository, or a branch that does not exist, is a 404 here.
-        // That is an absence of commits, not a failure worth propagating.
+        // That is an absence of commits, not a failure worth propagating --
+        // but only on the first page. A 404 after it means the branch moved
+        // mid-read, so the history is cut short, not complete: reconciling
+        // against it would delete every commit the read never reached.
         if (error instanceof BitbucketApiError && error.status === 404) {
-          return { commits, complete: true };
+          return { commits, complete: page === 0 };
         }
         throw error;
       }

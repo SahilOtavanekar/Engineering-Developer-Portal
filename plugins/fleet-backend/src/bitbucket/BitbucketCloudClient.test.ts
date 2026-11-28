@@ -532,6 +532,27 @@ describe('BitbucketCloudClient', () => {
       expect(calls).toHaveLength(1);
     });
 
+    it('reports the history incomplete when a later page answers not found', async () => {
+      // The branch was renamed or deleted between two requests. Only a 404 on
+      // the first page means "nothing here"; after that the read is cut short,
+      // and reconciling against it would delete every commit not yet read.
+      const { impl } = stubFetch(
+        jsonResponse({
+          values: [commitPayload('c2')],
+          next: `${API}/repositories/demandai/oxp-backend/commits/main?page=2`,
+        }),
+        jsonResponse({ error: { message: 'not found' } }, 404),
+      );
+
+      const history = await client(impl).listBranchHistory(
+        'demandai',
+        'oxp-backend',
+      );
+
+      expect(history.commits.map(c => c.hash)).toEqual(['c2']);
+      expect(history.complete).toBe(false);
+    });
+
     it('treats a missing branch as an empty, complete history', async () => {
       const { impl } = stubFetch(
         jsonResponse({ error: { message: 'not found' } }, 404),
