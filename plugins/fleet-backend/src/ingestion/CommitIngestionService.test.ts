@@ -109,7 +109,7 @@ describe('CommitIngestionService', () => {
     );
   });
 
-  it('is incremental: a second pass fetches only what is new', async () => {
+  it('a second pass writes nothing new', async () => {
     await seedRepositories('alpha');
     const client = new FakeBitbucketClient([repository('alpha')]).withCommits(
       'demandai',
@@ -167,9 +167,9 @@ describe('CommitIngestionService', () => {
     );
     const flaky = stubBitbucketClient({
       listRepositories: (w: string) => working.listRepositories(w),
-      listCommits: async (w, slug, options) => {
+      listBranchHistory: async (w, slug, options) => {
         if (slug === 'alpha') throw new Error('repository is unreachable');
-        return working.listCommits(w, slug, options);
+        return working.listBranchHistory(w, slug, options);
       },
     });
 
@@ -182,7 +182,7 @@ describe('CommitIngestionService', () => {
   it('records a partial failure in sync_state rather than claiming success', async () => {
     await seedRepositories('alpha');
     const failing = stubBitbucketClient({
-      listCommits: async () => {
+      listBranchHistory: async () => {
         throw new Error('boom');
       },
     });
@@ -198,7 +198,7 @@ describe('CommitIngestionService', () => {
     await seedRepositories('alpha', 'beta');
     let calls = 0;
     const limited = stubBitbucketClient({
-      listCommits: async () => {
+      listBranchHistory: async () => {
         calls++;
         throw new BitbucketRateLimitError('https://api.bitbucket.org/x', '');
       },
@@ -290,10 +290,111 @@ describe('CommitIngestionService', () => {
     const second = await build(client).ingest('demandai', NOW);
 
     expect(first.backfilled).toBe(1);
-    // The second pass resumes from the watermark, so nothing is backfilled and
-    // nothing is rewritten.
+    // The second pass re-reads the branch and finds nothing new, so nothing is
+    // backfilled and nothing is rewritten.
     expect(second.backfilled).toBe(0);
     expect(second.commitsWritten).toBe(0);
+  });
+
+  describe('reading the whole branch', () => {
+    const alphaId = async () =>
+      (await repositories.findByEntityRef('component:default/alpha'))!.id;
+    const one = (hash: string, at: Date) => ({
+      ...FakeBitbucketClient.generateCommits(1, at)[0],
+      hash,
+    });
+
+    it('picks up a commit merged in with a date older than the newest stored', async () => {
+      // The skipped-commit gap: work merged later keeps its original date, so
+      // a read that stops at the newest stored date never reaches it.
+      await seedRepositories('alpha');
+      const tip = one('tip', NOW);
+      const old = one('merged-in', new Date('2026-07-01T00:00:00.000Z'));
+      const client = new FakeBitbucketClient([repository('alpha')]).withCommits(
+        'demandai',
+        'alpha',
+        [tip],
+      );
+      const service = build(client);
+      await service.ingest('demandai', NOW);
+      client.withCommits('demandai', 'alpha', [tip, old]);
+
+      const second = await service.ingest('demandai', LATER);
+
+      expect(second.commitsWritten).toBe(1);
+      await expect(commits.count(await alphaId())).resolves.toBe(2);
+    });
+
+    it('removes commits that are no longer on the branch', async () => {
+      // subscription-center, 2026-10-21: history replaced by one root commit.
+      await seedRepositories('alpha');
+      const client = new FakeBitbucketClient([repository('alpha')]).withCommits(
+        'demandai',
+        'alpha',
+        FakeBitbucketClient.generateCommits(3, NOW),
+      );
+      const service = build(client);
+      await service.ingest('demandai', NOW);
+      client.withCommits('demandai', 'alpha', [one('root', LATER)]);
+
+      const second = await service.ingest('demandai', LATER);
+
+      expect(second.commitsRemoved).toBe(3);
+      await expect(commits.count(await alphaId())).resolves.toBe(1);
+    });
+
+    it('removes nothing when the read was cut short', async () => {
+      await seedRepositories('alpha');
+      const client = new FakeBitbucketClient([repository('alpha')]).withCommits(
+        'demandai',
+        'alpha',
+        FakeBitbucketClient.generateCommits(2, NOW),
+      );
+      const service = build(client);
+      await service.ingest('demandai', NOW);
+      client
+        .withCommits('demandai', 'alpha', [one('newest', LATER)])
+        .withIncompleteHistory('demandai', 'alpha');
+
+      const second = await service.ingest('demandai', LATER);
+
+      expect(second.commitsRemoved).toBe(0);
+      await expect(commits.count(await alphaId())).resolves.toBe(3);
+    });
+
+    it('removes nothing when the branch reads empty', async () => {
+      await seedRepositories('alpha');
+      const client = new FakeBitbucketClient([repository('alpha')]).withCommits(
+        'demandai',
+        'alpha',
+        FakeBitbucketClient.generateCommits(2, NOW),
+      );
+      const service = build(client);
+      await service.ingest('demandai', NOW);
+      client.withCommits('demandai', 'alpha', []);
+
+      const second = await service.ingest('demandai', LATER);
+
+      expect(second.commitsRemoved).toBe(0);
+      await expect(commits.count(await alphaId())).resolves.toBe(2);
+    });
+
+    it('re-reads the configured window every pass and removes nothing', async () => {
+      await seedRepositories('alpha');
+      const client = new FakeBitbucketClient([repository('alpha')]).withCommits(
+        'demandai',
+        'alpha',
+        FakeBitbucketClient.generateCommits(2, NOW),
+      );
+      const service = build(client, 30);
+      await service.ingest('demandai', NOW);
+      client.withCommits('demandai', 'alpha', []);
+
+      const second = await service.ingest('demandai', LATER);
+
+      expect(second.commitsRemoved).toBe(0);
+      await expect(commits.count(await alphaId())).resolves.toBe(2);
+    });
   });
 
   it('names its sync_state resource per workspace', () => {
