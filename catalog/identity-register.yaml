@@ -89,13 +89,10 @@ people:
     email: suvodip.mondal@demandai.co
     # 42 commits
   ameyk:
-    name: AmeyK
+    # The human's name, as the ownership register has it; "AmeyK" was a login.
+    name: Amey Sunil Khurdekar
     email: amey.sunilkhurdekar@demandai.co
     # 35 commits
-  bitbucket-pipeline:
-    name: Bitbucket Pipeline
-    email: 7gxtj5eqqtgo8iu1yo8il0dejdf5ua@bots.bitbucket.org
-    # 25 commits
   sreenivas-dasam:
     name: Sreenivas Dasam
     email: sreenivas.dasam@demandai.co
@@ -132,3 +129,6 @@ people:
 notPeople:
   # An AI coding agent.
   - noreply@anthropic.com
+  # Bitbucket Pipelines' own account: 25 commits in oxp-backend, March to July
+  # 2026. Was listed under people, so it showed as an engineer.
+  - 7gxtj5eqqtgo8iu1yo8il0dejdf5ua@bots.bitbucket.org
