@@ -48,6 +48,23 @@ export interface RepositoryActivity {
 /** Inserted in batches; SQLite caps bound parameters per statement. */
 const INSERT_CHUNK = 200;
 
+/** One commit as a `commit` row. Shared, so every write stores the same shape. */
+function toRow(repositoryId: number, commit: BitbucketCommit) {
+  return {
+    repository_id: repositoryId,
+    hash: commit.hash,
+    committed_at: new Date(commit.committedAt),
+    message: commit.message ?? null,
+    author_raw: commit.authorRaw ?? null,
+    author_name: commit.authorName ?? null,
+    author_email: commit.authorEmail ?? null,
+    author_account_id: commit.authorAccountId ?? null,
+    parent_count: commit.parentCount,
+    // First parent first; the chain walk depends on that order.
+    parents: commit.parents?.length ? commit.parents.join(',') : null,
+  };
+}
+
 /**
  * Persists commits.
  *
@@ -64,19 +81,7 @@ export class CommitStore {
   ): Promise<number> {
     if (commits.length === 0) return 0;
 
-    const rows = commits.map(commit => ({
-      repository_id: repositoryId,
-      hash: commit.hash,
-      committed_at: new Date(commit.committedAt),
-      message: commit.message ?? null,
-      author_raw: commit.authorRaw ?? null,
-      author_name: commit.authorName ?? null,
-      author_email: commit.authorEmail ?? null,
-      author_account_id: commit.authorAccountId ?? null,
-      parent_count: commit.parentCount,
-      // First parent first; the chain walk depends on that order.
-      parents: commit.parents?.length ? commit.parents.join(',') : null,
-    }));
+    const rows = commits.map(commit => toRow(repositoryId, commit));
 
     // Which of these do we already have? Drivers disagree on what an ignored
     // insert reports -- SQLite returns a single rowid however many rows were
@@ -101,6 +106,57 @@ export class CommitStore {
         .ignore();
     }
     return fresh.length;
+  }
+
+  /**
+   * Makes a repository's stored commits exactly match `commits` -- removing
+   * what is no longer on the branch, adding what is missing.
+   *
+   * **Only for a complete read of the branch.** Anything the read did not
+   * reach is deleted, so a read cut short or failed must never be passed here.
+   *
+   * One transaction, because a scoring pass can fire at any moment and its
+   * rows are permanent: it must see the repository before or after, never
+   * half-reconciled. Removal runs first, so a failing insert is undone by the
+   * rollback rather than merely never happening.
+   */
+  async reconcile(
+    repositoryId: number,
+    commits: BitbucketCommit[],
+  ): Promise<{ inserted: number; removed: number }> {
+    return this.db.transaction(async trx => {
+      const stored = new Set<string>(
+        await trx('commit')
+          .where({ repository_id: repositoryId })
+          .pluck('hash'),
+      );
+      const wanted = new Set(commits.map(commit => commit.hash));
+
+      const stale = [...stored].filter(hash => !wanted.has(hash));
+      for (let i = 0; i < stale.length; i += INSERT_CHUNK) {
+        await trx('commit')
+          .where({ repository_id: repositoryId })
+          .whereIn('hash', stale.slice(i, i + INSERT_CHUNK))
+          .delete();
+      }
+
+      // Keyed by hash, so a commit listed twice is inserted once.
+      const fresh = [
+        ...new Map(
+          commits
+            .filter(commit => !stored.has(commit.hash))
+            .map(commit => [commit.hash, toRow(repositoryId, commit)]),
+        ).values(),
+      ];
+      for (let i = 0; i < fresh.length; i += INSERT_CHUNK) {
+        await trx('commit')
+          .insert(fresh.slice(i, i + INSERT_CHUNK))
+          .onConflict(['repository_id', 'hash'])
+          .ignore();
+      }
+
+      return { inserted: fresh.length, removed: stale.length };
+    });
   }
 
   /**
