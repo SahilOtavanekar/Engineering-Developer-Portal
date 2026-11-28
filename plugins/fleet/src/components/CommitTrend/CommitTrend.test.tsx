@@ -36,8 +36,11 @@ describe('bucketRangeLabel', () => {
 });
 
 describe('bucketLabel', () => {
-  it('names a month by its month alone', () => {
-    expect(bucketLabel('2026-08-01T00:00:00.000Z', 'month')).toBe('Aug');
+  it('names a month with its year', () => {
+    // Months are chosen only for windows over 200 days, and "All time" spans
+    // years: an axis reading "Oct ... Nov" under fourteen bars hid that the
+    // first was October 2025.
+    expect(bucketLabel('2026-08-01T00:00:00.000Z', 'month')).toBe('Aug 2026');
   });
 
   it('names a day or week by date, since several fall in one month', () => {

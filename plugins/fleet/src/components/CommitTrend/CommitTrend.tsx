@@ -13,13 +13,19 @@ const BUCKET_LABEL: Record<TrendBucket, string> = {
   month: 'month',
 };
 
-/** Bucket start as a short axis label: "4 Aug", "Jun". */
+/**
+ * Bucket start as a short axis label: "4 Aug", "Jun 2026".
+ *
+ * A month carries its year: monthly buckets come only with windows over 200
+ * days, and "All time" spans years, so "Oct" alone could be either end.
+ */
 export function bucketLabel(start: string, bucket: TrendBucket): string {
   const date = new Date(start);
   if (Number.isNaN(date.getTime())) return '';
   if (bucket === 'month') {
     return date.toLocaleDateString('en-GB', {
       month: 'short',
+      year: 'numeric',
       timeZone: 'UTC',
     });
   }
