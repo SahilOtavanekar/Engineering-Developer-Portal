@@ -2,6 +2,7 @@ import { ConfigReader } from '@backstage/config';
 import { mockServices } from '@backstage/backend-test-utils';
 import {
   isNotAPerson,
+  mainAddress,
   normaliseAddress,
   readIdentityRegister,
   resolveEngineer,
@@ -210,5 +211,31 @@ describe('unregisteredAddresses', () => {
     ]);
 
     expect(unknown).toEqual(['new.joiner@demandai.co']);
+  });
+});
+
+describe('mainAddress', () => {
+  it("gives a registered person's main address for any of their aliases", () => {
+    expect(mainAddress(register(), 'makarand.r.prabhu@gmail.com')).toBe(
+      'makarand.prabhu@demandai.co',
+    );
+  });
+
+  it('matches an alias however it was typed', () => {
+    expect(mainAddress(register(), 'Makarand.R.Prabhu@Gmail.com')).toBe(
+      'makarand.prabhu@demandai.co',
+    );
+  });
+
+  it('leaves an address nobody registered as it was', () => {
+    expect(mainAddress(register(), 'new.joiner@demandai.co')).toBe(
+      'new.joiner@demandai.co',
+    );
+  });
+
+  it('leaves the address alone when there is no register', () => {
+    expect(mainAddress(undefined, 'makarand.r.prabhu@gmail.com')).toBe(
+      'makarand.r.prabhu@gmail.com',
+    );
   });
 });

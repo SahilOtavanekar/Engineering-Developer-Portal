@@ -18,6 +18,10 @@ import { SyncStateStore } from './database/SyncStateStore';
 import { OwnershipService } from './ownership/OwnershipService';
 import { hasCompletedOnce } from './sync/readiness';
 import type { OwnershipReady } from './catalog/ownershipCatchUp';
+import {
+  readIdentityRegister,
+  type IdentityRegister,
+} from './identity/identityRegister';
 
 /**
  * How often derived Users are refreshed, and how far ahead of the repository
@@ -77,6 +81,14 @@ export const catalogModuleBitbucketRepositories = createBackendModule({
           }
         };
 
+        // The same register the Productivity page reads, so a person who
+        // commits from two addresses is one owner and one User here too.
+        // Read once at startup, like the fleet plugin does: edit and restart.
+        const identity = readIdentityRegister(
+          config.getOptionalConfig('fleet.identity.register'),
+          logger,
+        );
+
         addCommitAuthorProviders({
           catalog,
           config,
@@ -84,6 +96,7 @@ export const catalogModuleBitbucketRepositories = createBackendModule({
           scheduler,
           ownership,
           ownershipReady,
+          identity,
         });
 
         const providers = BitbucketRepositoryEntityProvider.fromConfig(config, {
@@ -92,6 +105,7 @@ export const catalogModuleBitbucketRepositories = createBackendModule({
           owners: ownership,
           classifications: repositories,
           ownershipReady,
+          identity,
         });
         for (const provider of providers) {
           catalog.addEntityProvider(provider);
@@ -108,6 +122,7 @@ function addCommitAuthorProviders(options: {
   scheduler: SchedulerService;
   ownership: OwnershipStore;
   ownershipReady: OwnershipReady;
+  identity: IdentityRegister;
 }): void {
   const workspaces =
     options.config
@@ -120,6 +135,7 @@ function addCommitAuthorProviders(options: {
         workspace,
         ownership: options.ownership,
         ownershipReady: options.ownershipReady,
+        identity: options.identity,
         logger: options.logger,
         taskRunner: options.scheduler.createScheduledTaskRunner(USER_SCHEDULE),
       }),

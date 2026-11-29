@@ -22,6 +22,10 @@ import { BitbucketCloudClient } from '../bitbucket/BitbucketCloudClient';
 import { OWNERSHIP_SOURCE_REGISTER } from '../ownership/types';
 import { toEntityName } from './entityName';
 import { toUserEntityRef } from './userEntityName';
+import {
+  mainAddress,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import type { BitbucketClient, BitbucketRepository } from '../bitbucket/types';
 import type { StoredOwnershipCandidate } from '../database/OwnershipStore';
 import {
@@ -206,6 +210,12 @@ export interface BitbucketRepositoryEntityProviderOptions {
   ownershipCatchUp?: OwnershipCatchUpOptions;
   /** Absent means every repository keeps `service` / `unknown`. */
   classifications?: ClassificationSource;
+  /**
+   * Turns a proposed owner's address into the person's main address before
+   * it becomes an owner, so someone who commits from two addresses is one
+   * owner. Absent means addresses are used as they are.
+   */
+  identity?: IdentityRegister;
 }
 
 /**
@@ -243,6 +253,7 @@ export class BitbucketRepositoryEntityProvider implements EntityProvider {
   private readonly classifications?: ClassificationSource;
   private readonly ownershipReady?: OwnershipReady;
   private readonly ownershipCatchUp?: OwnershipCatchUpOptions;
+  private readonly identity?: IdentityRegister;
   private connection?: EntityProviderConnection;
 
   constructor(options: BitbucketRepositoryEntityProviderOptions) {
@@ -254,6 +265,7 @@ export class BitbucketRepositoryEntityProvider implements EntityProvider {
     this.classifications = options.classifications;
     this.ownershipReady = options.ownershipReady;
     this.ownershipCatchUp = options.ownershipCatchUp;
+    this.identity = options.identity;
   }
 
   /**
@@ -270,6 +282,7 @@ export class BitbucketRepositoryEntityProvider implements EntityProvider {
       owners?: ProposedOwnerSource;
       classifications?: ClassificationSource;
       ownershipReady?: OwnershipReady;
+      identity?: IdentityRegister;
     },
   ): BitbucketRepositoryEntityProvider[] {
     const root = config.getOptionalConfig('fleet.bitbucket');
@@ -304,6 +317,7 @@ export class BitbucketRepositoryEntityProvider implements EntityProvider {
           owners: options.owners,
           classifications: options.classifications,
           ownershipReady: options.ownershipReady,
+          identity: options.identity,
           client: BitbucketCloudClient.fromIntegration(integration.config, {
             logger: options.logger,
           }),
@@ -467,9 +481,11 @@ export class BitbucketRepositoryEntityProvider implements EntityProvider {
 
     // A proposal only becomes the owner if it can be addressed as an entity.
     // Without a resolvable ref the catalog renders a broken link, which reads
-    // as a defect rather than as a gap.
+    // as a defect rather than as a gap. The main address, not whichever of a
+    // person's addresses the proposal matched, or one person becomes two
+    // owners -- `CommitAuthorEntityProvider` names its Users the same way.
     const proposedRef = proposed?.email
-      ? toUserEntityRef(proposed.email)
+      ? toUserEntityRef(mainAddress(this.identity, proposed.email))
       : undefined;
     const tags = [tag, ownerTag(proposedRef, proposed)].filter(
       (value): value is string => Boolean(value),

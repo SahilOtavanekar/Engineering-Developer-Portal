@@ -1,9 +1,14 @@
 import { mockServices } from '@backstage/backend-test-utils';
+import { ConfigReader } from '@backstage/config';
 import type {
   EntityProviderConnection,
   EntityProviderMutation,
 } from '@backstage/plugin-catalog-node';
 import type { OwnershipStore } from '../database/OwnershipStore';
+import {
+  readIdentityRegister,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import {
   ANNOTATION_AUTHOR_EMAIL,
   ANNOTATION_IDENTITY_SOURCE,
@@ -14,7 +19,7 @@ import { toUserEntityName, toUserEntityRef } from './userEntityName';
 
 type Author = { name?: string; email: string; accountId?: string };
 
-function harness(authors: Author[] | Error) {
+function harness(authors: Author[] | Error, identity?: IdentityRegister) {
   const mutations: EntityProviderMutation[] = [];
   const connection: EntityProviderConnection = {
     applyMutation: async mutation => {
@@ -33,6 +38,7 @@ function harness(authors: Author[] | Error) {
   const provider = new CommitAuthorEntityProvider({
     workspace: 'demandai',
     ownership,
+    identity,
     logger: mockServices.logger.mock(),
     taskRunner: {
       run: async task => {
@@ -44,11 +50,63 @@ function harness(authors: Author[] | Error) {
   return { provider, connection, mutations };
 }
 
-async function entitiesFor(authors: Author[]) {
-  const { provider, connection, mutations } = harness(authors);
+async function entitiesFor(authors: Author[], identity?: IdentityRegister) {
+  const { provider, connection, mutations } = harness(authors, identity);
   await provider.connect(connection);
   return (mutations[0] as any).entities.map((e: any) => e.entity);
 }
+
+/** Prashant Chaudhari commits from two addresses; the register knows both. */
+const prashant = () =>
+  readIdentityRegister(
+    new ConfigReader({
+      people: {
+        'prashant-chaudhari': {
+          name: 'Prashant Chaudhari',
+          email: 'prashant.chaudhari@demandai.co',
+          aliases: ['prashantchaudhari@demandai.co'],
+        },
+      },
+    }),
+  );
+
+describe('CommitAuthorEntityProvider with the identity register', () => {
+  it('registers one User for a person who commits from two addresses', async () => {
+    const entities = await entitiesFor(
+      [
+        { name: 'Prashant Chaudhari', email: 'prashantchaudhari@demandai.co' },
+        { name: 'Prashant Chaudhari', email: 'prashant.chaudhari@demandai.co' },
+      ],
+      prashant(),
+    );
+
+    expect(entities.map((e: any) => e.metadata.name)).toEqual([
+      'prashant.chaudhari',
+    ]);
+    expect(entities[0].spec.profile.email).toBe(
+      'prashant.chaudhari@demandai.co',
+    );
+  });
+
+  it("names the User as the register does, whatever the machine's git config says", async () => {
+    const entities = await entitiesFor(
+      [{ name: 'prashantchaudhari', email: 'prashantchaudhari@demandai.co' }],
+      prashant(),
+    );
+
+    expect(entities[0].metadata.title).toBe('Prashant Chaudhari');
+    expect(entities[0].spec.profile.displayName).toBe('Prashant Chaudhari');
+  });
+
+  it('leaves someone the register does not list as their address says', async () => {
+    const entities = await entitiesFor(
+      [{ name: 'New Joiner', email: 'new.joiner@demandai.co' }],
+      prashant(),
+    );
+
+    expect(entities[0].metadata.name).toBe('new.joiner');
+  });
+});
 
 describe('toUserEntityName', () => {
   it('takes the local part of the address', () => {

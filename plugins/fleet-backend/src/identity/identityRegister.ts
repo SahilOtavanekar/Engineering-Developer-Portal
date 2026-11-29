@@ -153,6 +153,23 @@ export function resolveEngineer(
   return register.byAddress.get(normaliseAddress(email));
 }
 
+/**
+ * The address a person is known by: their registered main address when the
+ * register lists this one as theirs, otherwise the address unchanged.
+ *
+ * Anything that names a person after an address -- a catalog owner, a derived
+ * User -- must ask this first. Prashant Chaudhari commits from two addresses,
+ * and until 2026-11-29 the owner of exp and leadwire was built from the alias:
+ * a second owner with no User behind it, listed beside the real one.
+ */
+export function mainAddress(
+  register: IdentityRegister | undefined,
+  email: string,
+): string {
+  const person = register ? resolveEngineer(register, email) : undefined;
+  return person?.email ?? email;
+}
+
 /** Whether the register says this address belongs to nobody. */
 export function isNotAPerson(
   register: IdentityRegister,
