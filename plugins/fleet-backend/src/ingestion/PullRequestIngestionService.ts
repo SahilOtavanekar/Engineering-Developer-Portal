@@ -22,13 +22,21 @@ export interface PullRequestIngestionSummary {
   pullRequestsWritten: number;
   /** Pull requests stored open that the incremental read did not return, re-read by id. */
   rechecked: number;
-  /** Written by the one-time read of declined and superseded pull requests. */
-  declinedBackfilled: number;
+  /** Repositories whose whole pull request history was read this pass. */
+  readInFull: number;
   failures: number;
   requests: number;
 }
 
 const DEFAULT_WINDOW_DAYS = 90;
+
+/**
+ * Page limit for the one-time history read: 2,500 pull requests at 50 a page.
+ * The client's default of ten pages (500) is enough for an incremental read
+ * but not a ceiling worth trusting for a whole history; the busiest
+ * repository here had 180 on 2026-11-29.
+ */
+const HISTORY_MAX_PAGES = 50;
 
 /**
  * Ingests pull requests for every live repository.
@@ -41,13 +49,17 @@ const DEFAULT_WINDOW_DAYS = 90;
  * merged and open ones were, so a pull request seen open and declined later
  * was never re-read and stayed "open" for ever -- counted as created by its
  * author and reviewed by its participants (measured: one on the live portal,
- * four locally). Two things close that for good:
+ * four locally). Anything still stored open that the incremental read did not
+ * return is therefore re-read by id, which catches a decline older than the
+ * watermark.
  *
- * - anything still stored open that the incremental read did not return is
- *   re-read by id, which catches a decline older than the watermark;
- * - declined and superseded pull requests are read in full **once** per
- *   workspace (`declinedBackfillKey`), so the declines that happened before
- *   this change are counted too.
+ * **Each repository's whole history is read once** (`historyBackfillKey`),
+ * every state and no start date, in place of that pass's incremental read.
+ * Before 2026-11-29 a first pass reached back only `windowDays`, so the
+ * portal held no pull request older than 90 days before its own first run --
+ * nine months of the local history and eleven of the live one -- while it held
+ * every commit. "All time" on the Productivity page then set two years of
+ * commits beside a few months of pull requests.
  */
 export class PullRequestIngestionService {
   private readonly client: BitbucketClient;
@@ -70,21 +82,24 @@ export class PullRequestIngestionService {
     return `pull-requests:${workspace}`;
   }
 
-  /** Records that the one-time read of declined pull requests has run. */
-  static declinedBackfillKey(workspace: string): string {
-    return `pull-requests-declined:${workspace}`;
+  /**
+   * Records that every live repository's whole history has been read.
+   *
+   * A new name, not the `pull-requests-declined:` keys the declined-only read
+   * used: a database where that ran (the local one) must still read the
+   * merged pull requests it skipped.
+   */
+  static historyBackfillKey(workspace: string): string {
+    return `pull-requests-history:${workspace}`;
   }
 
   /**
    * Records it for one repository, so a pass where some repository failed
    * repeats the read for that repository alone -- not the whole ~115-request
-   * backfill, which one dropped connection was enough to trigger.
+   * read, which one dropped connection was enough to trigger.
    */
-  static declinedBackfillRepositoryKey(
-    workspace: string,
-    slug: string,
-  ): string {
-    return `pull-requests-declined:${workspace}:${slug}`;
+  static historyBackfillRepositoryKey(workspace: string, slug: string): string {
+    return `pull-requests-history:${workspace}:${slug}`;
   }
 
   async ingest(
@@ -101,12 +116,12 @@ export class PullRequestIngestionService {
 
     let written = 0;
     let rechecked = 0;
-    let declinedBackfilled = 0;
+    let readInFull = 0;
     let backfilledRepositories = 0;
     let failures = 0;
 
     const backfillKey =
-      PullRequestIngestionService.declinedBackfillKey(workspace);
+      PullRequestIngestionService.historyBackfillKey(workspace);
     const backfillDone = Boolean(
       (await this.syncState.get(backfillKey))?.last_success_at,
     );
@@ -116,36 +131,41 @@ export class PullRequestIngestionService {
 
       for (const repository of live) {
         try {
-          const known = await this.pullRequests.latestUpdatedAt(repository.id);
-          const since = known ?? windowStart;
+          const repositoryKey =
+            PullRequestIngestionService.historyBackfillRepositoryKey(
+              workspace,
+              repository.slug,
+            );
+          const needsHistory =
+            !backfillDone &&
+            !(await this.syncState.get(repositoryKey))?.last_success_at;
 
-          const fetched = await this.client.listPullRequests(
-            workspace,
-            repository.slug,
-            { since },
-          );
+          // The history read returns everything an incremental read would,
+          // so it replaces that read rather than following it.
+          let fetched;
+          if (needsHistory) {
+            fetched = await this.client.listPullRequests(
+              workspace,
+              repository.slug,
+              { maxPages: HISTORY_MAX_PAGES },
+            );
+          } else {
+            const known = await this.pullRequests.latestUpdatedAt(
+              repository.id,
+            );
+            fetched = await this.client.listPullRequests(
+              workspace,
+              repository.slug,
+              { since: known ?? windowStart },
+            );
+          }
           written += await this.pullRequests.upsertMany(repository.id, fetched);
 
-          if (!backfillDone) {
-            const repositoryKey =
-              PullRequestIngestionService.declinedBackfillRepositoryKey(
-                workspace,
-                repository.slug,
-              );
-            if (!(await this.syncState.get(repositoryKey))?.last_success_at) {
-              const declined = await this.client.listPullRequests(
-                workspace,
-                repository.slug,
-                { states: ['DECLINED', 'SUPERSEDED'] },
-              );
-              declinedBackfilled += await this.pullRequests.upsertMany(
-                repository.id,
-                declined,
-              );
-              await this.syncState.recordSuccess(repositoryKey, { now });
-            }
-            backfilledRepositories++;
+          if (needsHistory) {
+            await this.syncState.recordSuccess(repositoryKey, { now });
+            readInFull++;
           }
+          if (!backfillDone) backfilledRepositories++;
 
           // Still open here but not returned: it may have been declined before
           // the watermark. One request per repository that has any.
@@ -179,7 +199,7 @@ export class PullRequestIngestionService {
         repositories: live.length,
         pullRequestsWritten: written,
         rechecked,
-        declinedBackfilled,
+        readInFull,
         failures,
         requests: this.client.requestCount - startedRequests,
       };
@@ -206,7 +226,7 @@ export class PullRequestIngestionService {
 
       const backfill = backfillDone
         ? ''
-        : `, ${summary.declinedBackfilled} declined backfilled`;
+        : `, ${summary.readInFull} read in full`;
       this.logger.info(
         `Pull request sync for '${workspace}': ${summary.pullRequestsWritten} ` +
           `written, ${summary.rechecked} still-open re-checked${backfill} ` +

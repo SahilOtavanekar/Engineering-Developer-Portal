@@ -28,6 +28,14 @@ function repository(slug: string): BitbucketRepository {
   };
 }
 
+/** One pull request in a given state, last updated at a given moment. */
+const one = (id: number, state: string, updatedAt: Date) => ({
+  ...FakeBitbucketClient.generatePullRequests(0, 1, updatedAt, state)[0],
+  id,
+  createdAt: new Date(updatedAt.getTime() - 3_600_000).toISOString(),
+  updatedAt: updatedAt.toISOString(),
+});
+
 describe('PullRequestIngestionService', () => {
   let db: FleetTestDatabase;
   let repositories: RepositoryStore;
@@ -236,20 +244,13 @@ describe('PullRequestIngestionService', () => {
     const T2 = new Date('2026-08-20T00:00:00.000Z');
     const AGO = new Date('2025-08-01T00:00:00.000Z');
 
-    const one = (id: number, state: string, updatedAt: Date) => ({
-      ...FakeBitbucketClient.generatePullRequests(0, 1, updatedAt, state)[0],
-      id,
-      createdAt: new Date(updatedAt.getTime() - 3_600_000).toISOString(),
-      updatedAt: updatedAt.toISOString(),
-    });
-
     const storedState = async (prId: number) =>
       (await db.client('pull_request').where({ pr_id: prId }).first())?.state;
 
-    /** Marks the one-time declined backfill as already done. */
+    /** Marks the one-time read of the whole history as already done. */
     const backfilled = () =>
       syncState.recordSuccess(
-        PullRequestIngestionService.declinedBackfillKey('demandai'),
+        PullRequestIngestionService.historyBackfillKey('demandai'),
         { now: NOW },
       );
 
@@ -301,7 +302,7 @@ describe('PullRequestIngestionService', () => {
       expect(summary.failures).toBe(0);
     });
 
-    it('retries the declined backfill only for the repository whose read failed', async () => {
+    it('retries the history read only for the repository whose read failed', async () => {
       // One dropped connection used to cost the whole ~115-request backfill
       // again on the next refresh.
       await repositories.syncWorkspace(
@@ -313,7 +314,8 @@ describe('PullRequestIngestionService', () => {
       let betaFails = true;
       const client = stubBitbucketClient({
         listPullRequests: async (_w, slug, options) => {
-          if (options?.states) {
+          // The history read is the one with no start date.
+          if (!options?.since && !options?.ids) {
             backfillReads.push(slug);
             if (slug === 'beta' && betaFails) {
               betaFails = false;
@@ -334,8 +336,7 @@ describe('PullRequestIngestionService', () => {
       expect(backfillReads).toEqual(['alpha', 'beta', 'beta']);
     });
 
-    it('backfills declined pull requests once', async () => {
-      // Declined a year ago: older than any incremental window.
+    it('reads the whole history once', async () => {
       await seed('alpha');
       const client = new FakeBitbucketClient([
         repository('alpha'),
@@ -343,13 +344,109 @@ describe('PullRequestIngestionService', () => {
       const service = build(client);
       const first = await service.ingest('demandai', NOW);
       expect(await storedState(5)).toBe('DECLINED');
-      expect(first.declinedBackfilled).toBe(1);
+      expect(first.readInFull).toBe(1);
 
       const before = client.requestCount;
-      await service.ingest('demandai', LATER);
+      const second = await service.ingest('demandai', LATER);
 
-      // The incremental read only: no second backfill, nothing to re-check.
+      // The incremental read only: no second history read, nothing to re-check.
       expect(client.requestCount - before).toBe(1);
+      expect(second.readInFull).toBe(0);
+    });
+  });
+
+  describe('full history', () => {
+    // Merged or declined a year ago: older than any incremental window, and
+    // older than anything the live or local portal stored on its first pass.
+    const AGO = new Date('2025-08-01T00:00:00.000Z');
+    const RECENT = new Date('2026-08-20T00:00:00.000Z');
+
+    const storedStates = async () =>
+      Object.fromEntries(
+        (await db.client('pull_request').select('pr_id', 'state')).map(row => [
+          Number(row.pr_id),
+          row.state,
+        ]),
+      );
+
+    it("stores pull requests of every age and state on a repository's first pass", async () => {
+      await seed('alpha');
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [
+        one(1, 'MERGED', AGO),
+        one(2, 'DECLINED', AGO),
+        one(3, 'MERGED', RECENT),
+      ]);
+
+      await build(client).ingest('demandai', NOW);
+
+      expect(await storedStates()).toEqual({
+        1: 'MERGED',
+        2: 'DECLINED',
+        3: 'MERGED',
+      });
+    });
+
+    it('reads the old history of a repository that already holds recent pull requests', async () => {
+      // The live and local portals: pull requests stored only from 90 days
+      // before each one's first pass, so "All time" started there.
+      const id = await seed('alpha');
+      await pullRequests.upsertMany(id, [one(3, 'MERGED', RECENT)]);
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [
+        one(1, 'MERGED', AGO),
+        one(3, 'MERGED', RECENT),
+      ]);
+
+      await build(client).ingest('demandai', NOW);
+
+      expect(await storedStates()).toEqual({ 1: 'MERGED', 3: 'MERGED' });
+    });
+
+    it('reads it where only the earlier declined-only read had run', async () => {
+      // The local portal ran that read before it widened to every state.
+      await seed('alpha');
+      await syncState.recordSuccess('pull-requests-declined:demandai', {
+        now: NOW,
+      });
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [one(1, 'MERGED', AGO)]);
+
+      await build(client).ingest('demandai', NOW);
+
+      expect(await storedStates()).toEqual({ 1: 'MERGED' });
+    });
+
+    it('costs one read per repository, not an incremental read and a history read', async () => {
+      await seed('alpha');
+      const client = new FakeBitbucketClient([
+        repository('alpha'),
+      ]).withPullRequests('demandai', 'alpha', [one(1, 'MERGED', AGO)]);
+
+      await build(client).ingest('demandai', NOW);
+
+      expect(client.requestCount).toBe(1);
+    });
+
+    it("is not cut short by the client's default page limit", async () => {
+      const id = await seed('alpha');
+      const history = Array.from({ length: 600 }, (_, i) =>
+        one(i + 1, 'MERGED', AGO),
+      );
+      const client = stubBitbucketClient({
+        // As the real client: 50 a page, and ten pages unless told otherwise.
+        listPullRequests: async (_w, _s, options) =>
+          options?.since || options?.ids
+            ? []
+            : history.slice(0, (options?.maxPages ?? 10) * 50),
+      });
+
+      await build(client).ingest('demandai', NOW);
+
+      await expect(pullRequests.count(id)).resolves.toBe(600);
     });
   });
 
