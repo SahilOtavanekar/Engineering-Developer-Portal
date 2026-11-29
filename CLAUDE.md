@@ -27,7 +27,7 @@ Target is the organization's **real Bitbucket estate**, not a sandbox.
 | Scorecard       | **7 metrics — the requirement's own set.** All measurable, 100 of 100 |
 | Bands           | **4** — Excellent 90+, Healthy 75+, Needs Attention 60+, At Risk      |
 | Branches        | Divergence measured on its own 6h pass, **not scored**                |
-| Progress        | 1,283 tests, 67 suites, 4 e2e                                         |
+| Progress        | 1,292 tests, 67 suites, 4 e2e                                         |
 | Theme           | Custom, token-driven; dark mode "Graphite" since 2026-11-29           |
 
 ### The scorecard, as it stands 2026-09-10
@@ -1425,11 +1425,22 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   registered name); `module.ts` reads `fleet.identity.register` once. **Both
   options are optional, so omitting one typechecks** -- the same trap as the
   stale-branch exemptions; check both call sites.
-  **Still per address: commit shares in ownership.** Resolvers count commits
-  by email, so leadwire's card reads "1 of 1,293 commits (0%)" for the person
-  who made 1,292 of them under his alias, and the commit-history majority rule
-  splits a two-address person's share. Fixing it changes who becomes a derived
-  owner, so it was left for the product owner to decide.
+  **Commit shares in ownership are per person too** (`mergeByPerson`, same
+  day). All three resolvers take `identity` from `plugin.ts` and add a
+  person's addresses together before ranking or reporting: leadwire's card
+  read "1 of 1,293 commits (0%)" for the person who made 1,292 of them under
+  his alias. The commit-history resolver reads 50 addresses before merging
+  and keeping its top 3, so two addresses that each miss the top few can
+  together lead. **The admin resolver now counts commits for a sole admin
+  too**: it fetched them only to break a tie, so 12 sole admins read "0 of N"
+  and the catalog evidence said "no commits in the window" --
+  plugin_backend_flow_v2's "0 of 28" for the person who made all 28.
+  Measured on the local pass: 14 shares corrected (2 by merging addresses, 12
+  sole admins), **0 owners changed** out of 110 proposals. The card's
+  "Authors (90d)" and "Contributors (all time)" count people the same way
+  (`countPeople`, from `CommitStore.authorEmails`); `activity.authors` in
+  the scorer context is still per address, read only by the unregistered
+  contributors scorer.
 - **A proposal records whether it was confident, rather than letting readers
   re-derive it.** The thresholds are configurable, so anything re-deriving the
   decision disagrees with the pass that made it the moment they are tuned.
