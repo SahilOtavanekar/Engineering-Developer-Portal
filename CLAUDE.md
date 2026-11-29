@@ -27,8 +27,8 @@ Target is the organization's **real Bitbucket estate**, not a sandbox.
 | Scorecard       | **7 metrics — the requirement's own set.** All measurable, 100 of 100 |
 | Bands           | **4** — Excellent 90+, Healthy 75+, Needs Attention 60+, At Risk      |
 | Branches        | Divergence measured on its own 6h pass, **not scored**                |
-| Progress        | 1,275 tests, 67 suites, 4 e2e                                         |
-| Theme           | Custom, token-driven — `packages/app/src/modules/theme`               |
+| Progress        | 1,283 tests, 67 suites, 4 e2e                                         |
+| Theme           | Custom, token-driven; dark mode "Graphite" since 2026-11-29           |
 
 ### The scorecard, as it stands 2026-09-10
 
@@ -437,26 +437,38 @@ separated by hue as well as by value.
   `grounds` rather than given bespoke cases for the two foregrounds it happens
   to render today, which took the suite from 94 to 108.
 
-**Dark mode's header is lighter than its page where light mode's is darker, and
-that is the convention rather than an oversight.** Dark mode raises an elevated
-surface towards the light -- `surface[3]` and the `fg.muted` note are both
-already written against that fact -- and there is nowhere else to go: the
-sidebar takes the darkest ground and the page is already within a few units of
-black, so a header darker still would be indistinguishable from both. The
-sidebar remains the most separated element in either mode, which is the point of
-the ladder.
+**Dark mode is "Graphite" since 2026-11-29, and only its values changed.** The
+product owner found the previous dark mode unprofessional, compared three
+directions on a design canvas (Graphite, a blue-slate "Midnight" and a warm
+"Ink") and chose this one after seeing it in the running app. Neutral charcoal
+with no colour cast: page and header `#0e0f11`, sidebar `#0a0b0c`, cards
+`#141518`, hairline borders, cards cast no shadow, no background wash, a calmer
+emerald `#3cb58f`, desaturated status colours (coral, ochre, sage) and a
+neutral `accent.alt` where the graph's focused node was lavender. What it
+replaced mixed three casts -- a green-black page, navy cards and an indigo
+bloom -- and that clash, not any one colour, was the problem. **The light theme
+and every component are untouched**: the preview also showed status dots,
+plain-white scores, a slim band bar and neutral Catalog names, and the product
+owner declined all of those. The 108 contrast tests passed on the new values
+unchanged.
+
+**Dark mode's header is the same ground as its page**, separated by its hairline
+border. Until Graphite it was a step lighter than the page (where light mode's
+is darker), on the reasoning that dark mode raises elevated grounds towards the
+light. Graphite reads the title bar as part of the page; the sidebar remains the
+most separated element in either mode, which is the point of the ladder.
 
 **`surface` is not a monotonic scale, and reading it as one makes an element
-disappear.** `1` and `3` are raised grounds (white at 78% and 92% in light;
-`rgba(20,28,40,.72)` and `rgba(28,38,53,.94)` in dark) while `2` and `4` are
-recessed, `4` the deeper. So one step deeper than `2` is `4`, not `3`. Even that
-is not a safe way to nest something thin: stacking `2` then `4` moves the red
-channel about 15 in light but only about 4.5 on dark's near-black ground, so a
-4px bar track survives one mode and vanishes in the other. **A border token is
-the right choice for anything thin sitting on a filled surface** --
-`--bui-border-2` is navy at 11% in light and pale blue at 14% in dark, defined
-as contrast against whatever it sits on, so it darkens on a light ground and
-lightens on a dark one.
+disappear.** In light, `1` and `3` are raised grounds (white at 78% and 92%)
+while `2` and `4` are recessed, `4` the deeper -- so one step deeper than `2` is
+`4`, not `3`. **In dark, since Graphite, all four are opaque and `2` and `4`
+are a step lighter than `1`** (`#141518`, `#18191c`, `#1b1d21`, `#1c1e22`): a
+panel inside a card is set off by a lift rather than a well. Neither scale is a
+safe way to nest something thin: a few units of difference survives one mode
+and vanishes in the other. **A border token is the right choice for anything
+thin sitting on a filled surface** -- `--bui-border-2` is defined as contrast
+against whatever it sits on, so it darkens on a light ground and lightens on a
+dark one.
 
 ### The stock Bitbucket entity provider is not sufficient
 
@@ -1400,6 +1412,24 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   `CommitAuthorEntityProvider` emits a `User` per ownership candidate, tagged
   `derived-identity`; without one the Owner column renders a broken link, which
   reads as a defect rather than the gap it is.
+- **Owners and derived Users are named after a person's main address**, looked
+  up in the identity register (`mainAddress` in `identity/identityRegister.ts`),
+  since 2026-11-29. Prashant Chaudhari commits from `prashantchaudhari@` (1,701
+  commits) and `prashant.chaudhari@` (35). The repository-admin rule matches a
+  Bitbucket display name to a commit address through `AuthorIndex`, whose
+  first-writer-wins order comes from `distinctAuthors` sorted by newest commit
+  -- so it landed on whichever address committed last. On exp and leadwire that
+  was the alias, giving `user:default/prashantchaudhari`: a second owner with no
+  User behind it, listed beside the real one, and the leadwire page's "Entities
+  not found" warning. Both providers now take `identity` (and derived Users the
+  registered name); `module.ts` reads `fleet.identity.register` once. **Both
+  options are optional, so omitting one typechecks** -- the same trap as the
+  stale-branch exemptions; check both call sites.
+  **Still per address: commit shares in ownership.** Resolvers count commits
+  by email, so leadwire's card reads "1 of 1,293 commits (0%)" for the person
+  who made 1,292 of them under his alias, and the commit-history majority rule
+  splits a two-address person's share. Fixing it changes who becomes a derived
+  owner, so it was left for the product owner to decide.
 - **A proposal records whether it was confident, rather than letting readers
   re-derive it.** The thresholds are configurable, so anything re-deriving the
   decision disagrees with the pass that made it the moment they are tuned.
@@ -1967,6 +1997,21 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   shrink to zero against a control that wanted more width, which is what erased
   the labels in the first place. The text is `flex: 0 0 auto`; only the control
   flexes, and only it takes `min-width: 0`.
+- **Those filter-band rules blanked the catalog graph page, and nothing showed
+  it until 2026-11-29.** The graph page's filter column is also `lg={2}` (as
+  `xs={12} lg={2}`), so the band rules took its whole row; its graph is an
+  `xs` grid item -- grow from a **zero basis** -- and a zero-basis item fits on
+  any line, so it never wraps below a full-width sibling. The graph rendered
+  **0px wide** and "View graph" showed only filters. Every `lg-2` rule now
+  skips a column that is also `xs-12` (Material UI's own class names, stable in
+  a production build where the plugin's are shortened), so on a desktop the
+  graph's filters are Backstage's left column again. Below 1280px the page's
+  own layout does the same thing with `xs={12}` filters, so a narrow-screen rule
+  gives the graph a full basis and it wraps underneath. And `page:catalog-graph`
+  opens with `showFilters: false` in `app-config.yaml`: the Relations card's
+  link passes no `showFilters`, so that default decides, and the product owner
+  wants the graph first. A zero-basis grid item beside anything full-width is
+  the pattern to suspect whenever something renders at 0px.
 - **Reserved secondary-action gutters clip labels, twice now.** MUI reserves
   48px of right padding on any `ListItem` carrying a secondary action, sized for
   an icon button. In the catalog's 134px filter column, where the action is a
