@@ -130,13 +130,19 @@ const CHUNK = 200;
  * today counted in the 90-day review and size scores again. Rows stored
  * before `closed_at` existed fall back to `updated_at`. Written with the query
  * builder so the unit suite's SQLite runs it too.
+ *
+ * `table` qualifies the columns for a query that joins `repository`, which
+ * has an `updated_at` of its own.
  */
-function mergedSince(since: Date) {
+function mergedSince(since: Date, table?: string) {
+  const column = (name: string) => (table ? `${table}.${name}` : name);
   return (builder: any) =>
     builder
-      .where('closed_at', '>=', since)
+      .where(column('closed_at'), '>=', since)
       .orWhere((fallback: any) =>
-        fallback.whereNull('closed_at').andWhere('updated_at', '>=', since),
+        fallback
+          .whereNull(column('closed_at'))
+          .andWhere(column('updated_at'), '>=', since),
       );
 }
 
@@ -359,18 +365,29 @@ export class PullRequestStore {
    * Newest first so that a budgeted sweep measures the window the score
    * actually reads before it works back through history nothing scores. The
    * first pass on this estate has about 389 to get through.
+   *
+   * With `since`, only those merged at or after it: the whole-history pull
+   * request read stores hundreds of old merged pull requests whose sizes
+   * nothing scores or shows.
    */
-  async pendingSizes(workspace: string, limit: number): Promise<PendingSize[]> {
+  async pendingSizes(
+    workspace: string,
+    limit: number,
+    since?: Date,
+  ): Promise<PendingSize[]> {
     if (limit <= 0) return [];
 
-    const rows = (await this.db('pull_request as pr')
+    const query = this.db('pull_request as pr')
       .join('repository as r', 'r.id', 'pr.repository_id')
       .where({
         'r.workspace': workspace,
         'pr.state': 'MERGED',
         'r.is_live': true,
       })
-      .whereNull('pr.lines_added')
+      .whereNull('pr.lines_added');
+    if (since) query.where(mergedSince(since, 'pr'));
+
+    const rows = (await query
       .orderBy('pr.updated_at', 'desc')
       .limit(limit)
       .select(
@@ -397,17 +414,18 @@ export class PullRequestStore {
   }
 
   /** How many merged pull requests are still waiting, for the pass to report. */
-  async pendingSizeCount(workspace: string): Promise<number> {
-    const row = await this.db('pull_request as pr')
+  async pendingSizeCount(workspace: string, since?: Date): Promise<number> {
+    const query = this.db('pull_request as pr')
       .join('repository as r', 'r.id', 'pr.repository_id')
       .where({
         'r.workspace': workspace,
         'pr.state': 'MERGED',
         'r.is_live': true,
       })
-      .whereNull('pr.lines_added')
-      .count({ n: '*' })
-      .first();
+      .whereNull('pr.lines_added');
+    if (since) query.where(mergedSince(since, 'pr'));
+
+    const row = await query.count({ n: '*' }).first();
     return Number((row as any)?.n ?? 0);
   }
 

@@ -678,6 +678,9 @@ export const fleetPlugin = createBackendPlugin({
             generatedPaths: scoringConfig?.getOptionalStringArray(
               'metrics.pullRequestSize.generatedPaths',
             ),
+            // The window scoring reads sizes over; older ones cost a request
+            // each and nothing shows them.
+            windowDays: scoringWindowDays,
           });
 
           await scheduler.scheduleTask({

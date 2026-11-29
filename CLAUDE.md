@@ -27,7 +27,7 @@ Target is the organization's **real Bitbucket estate**, not a sandbox.
 | Scorecard       | **7 metrics — the requirement's own set.** All measurable, 100 of 100 |
 | Bands           | **4** — Excellent 90+, Healthy 75+, Needs Attention 60+, At Risk      |
 | Branches        | Divergence measured on its own 6h pass, **not scored**                |
-| Progress        | 1,263 tests, 67 suites, 4 e2e                                         |
+| Progress        | 1,275 tests, 67 suites, 4 e2e                                         |
 | Theme           | Custom, token-driven — `packages/app/src/modules/theme`               |
 
 ### The scorecard, as it stands 2026-09-10
@@ -2299,14 +2299,34 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   is the number of repositories in that list, not the larger of a person's
   addresses' counts (Mann Bhandari read 3 above a list of 4).
 - **Declined pull requests count as created and reviewed** (decided
-  2026-11-29): every state is ingested, anything still stored open that the
-  incremental read did not return is re-read by id, and declined/superseded
-  pull requests were read in full **once** per workspace (`sync_state`
-  `pull-requests-declined:<workspace>:<slug>` per repository, then
-  `pull-requests-declined:<workspace>` once every live repository is done --
-  so a failed repository repeats only its own read, not the whole ~115-request
-  backfill; the review caught that the first version repeated it all).
-  Merged figures and the merge-time average stay merged-only.
+  2026-11-29): every state is ingested, and anything still stored open that
+  the incremental read did not return is re-read by id. Merged figures and
+  the merge-time average stay merged-only.
+- **Each repository's whole pull request history is read once** -- every
+  state, no start date -- in place of that pass's incremental read, so it
+  costs one request per repository (more only past 50 pull requests a page;
+  the read allows 50 pages, the client's default is 10). Tracked per
+  repository in `sync_state` as `pull-requests-history:<workspace>:<slug>`,
+  then `pull-requests-history:<workspace>` once every live repository is
+  done, so a failed repository repeats only its own read.
+  **Why (review finding #3, option (a), chosen 2026-11-29):** a first pass
+  used to reach back only `windowDays`, so a portal held no pull request
+  older than 90 days before its own first run while it held every commit.
+  Measured locally: merged pull requests began May 2026 against commits from
+  August 2025 -- 1,515 commits (24%) and 248 merge commits with no pull
+  request behind them; on live the gap was about eleven months. "All time"
+  set two years of commits beside a few months of pull requests.
+  It **replaced a declined-only read** that used `pull-requests-declined:`
+  keys; the new name is deliberate, so a database where that ran (the local
+  one) still reads the merged pull requests it skipped. No score moves:
+  review and size select by `closed_at` inside 90 days, and branch policy's
+  30-day window already had its pull requests.
+- **The size sweep measures only pull requests merged inside the scoring
+  window** (`fleet.scoring.windowDays`, default 90), since 2026-11-29. The
+  whole-history read stores several hundred old merged pull requests, about
+  500 locally, and measuring them would cost a request each for sizes nothing
+  scores or shows. Widen `PullRequestSizeService`'s `windowDays` if
+  per-engineer lines ever reach "All time".
 - **The page has an "All time" period** (since 2026-11-29), last in the row;
   "Last 90 days" stays the default. Every other window ends within two
   quarters, so older work -- Mann Bhandari's May and June repositories -- had

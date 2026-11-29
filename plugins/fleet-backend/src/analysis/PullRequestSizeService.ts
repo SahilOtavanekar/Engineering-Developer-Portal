@@ -21,6 +21,11 @@ export interface PullRequestSizeServiceOptions {
   requestBudget?: number;
   /** Paths whose lines are not counted. Defaults to the built-in list. */
   generatedPaths?: string[];
+  /**
+   * Only pull requests merged within this many days are measured -- the
+   * scoring window, which is all that reads a size. Defaults to 90.
+   */
+  windowDays?: number;
 }
 
 export interface PullRequestSizeSummary {
@@ -38,6 +43,8 @@ export interface PullRequestSizeSummary {
  * happened to be reached first, which is worse than not scoring it.
  */
 const DEFAULT_REQUEST_BUDGET = 400;
+
+const DEFAULT_WINDOW_DAYS = 90;
 
 /**
  * Measured pull requests written per statement batch.
@@ -62,6 +69,11 @@ const WRITE_BATCH = 25;
  * no diffstat stored, newest first. A merged pull request is immutable, so a
  * measured row is never refetched and steady-state cost is only the pull
  * requests merged since the last sweep -- a handful.
+ *
+ * **Only inside the scoring window.** Since 2026-11-29 pull request ingestion
+ * reads each repository's whole history, which stores several hundred old
+ * merged pull requests; measuring them would cost a request each for sizes
+ * that no score and no page reads. Widen `windowDays` if something ever does.
  */
 export class PullRequestSizeService {
   private readonly client: BitbucketClient;
@@ -70,6 +82,7 @@ export class PullRequestSizeService {
   private readonly logger: LoggerService;
   private readonly requestBudget: number;
   private readonly generatedPaths?: string[];
+  private readonly windowDays: number;
 
   constructor(options: PullRequestSizeServiceOptions) {
     this.client = options.client;
@@ -81,6 +94,7 @@ export class PullRequestSizeService {
       options.requestBudget ?? DEFAULT_REQUEST_BUDGET,
     );
     this.generatedPaths = options.generatedPaths;
+    this.windowDays = options.windowDays ?? DEFAULT_WINDOW_DAYS;
   }
 
   static resourceKey(workspace: string): string {
@@ -97,11 +111,15 @@ export class PullRequestSizeService {
     let measured = 0;
     let failures = 0;
     let requests = 0;
+    const since = new Date(
+      now.getTime() - this.windowDays * 24 * 60 * 60 * 1000,
+    );
 
     try {
       const pending = await this.pullRequests.pendingSizes(
         workspace,
         this.requestBudget,
+        since,
       );
 
       if (pending.length === 0) {
@@ -159,7 +177,10 @@ export class PullRequestSizeService {
       }
       await flush();
 
-      const remaining = await this.pullRequests.pendingSizeCount(workspace);
+      const remaining = await this.pullRequests.pendingSizeCount(
+        workspace,
+        since,
+      );
 
       if (failures === 0) {
         await this.syncState.recordSuccess(resource, {
