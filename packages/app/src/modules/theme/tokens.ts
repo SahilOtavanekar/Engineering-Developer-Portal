@@ -399,67 +399,61 @@ export const lightTokens: PortalTokens = {
 export const darkTokens: PortalTokens = {
   mode: 'dark',
 
+  // **Graphite, since 2026-11-29.** The product owner found the previous dark
+  // mode unprofessional, compared three directions side by side and chose
+  // this one: neutral charcoal with no colour cast, one undertone everywhere,
+  // flat cards on hairline borders, and the emerald kept for where you act.
+  // What it replaced mixed three casts at once -- a green-black page
+  // (#090f0d), navy cards (#111823) and an indigo bloom over the top corner --
+  // with saturated status colours and a lavender graph node beside them.
+  // Only values changed: the light theme and every component are untouched.
+
   bg: {
-    // Near-black with a blue cast, rather than the mid-slate #333 Backstage
-    // ships. Taken from the reference design, and the depth is what does the
-    // work: at this value a lifted card reads as a surface on its own without
-    // needing a border to prove it, which is what the previous #0e131c was too
-    // close to its own cards to manage.
-    app: '#090f0d',
-    // **Lighter than the page here, where light mode's is darker, and that is
-    // the convention rather than an inconsistency.** Dark mode raises an
-    // elevated surface towards the light -- `surface[3]` and `fg.muted` below
-    // are both written against that same fact. There is also nowhere else to
-    // go: the sidebar takes the darkest ground and the page is already within a
-    // few units of black, so a header darker still would be indistinguishable
-    // from both. The sidebar stays the most separated element either way, which
-    // is what the ladder is for.
-    header: '#0d1714',
-    gradient: [
-      // The indigo bloom off the top-right corner is the single most
-      // recognisable thing about the reference. Kept well under 20% alpha: it
-      // has to survive behind a 96-row table without tinting the text.
-      'radial-gradient(1200px 700px at 88% -12%, rgba(99, 102, 241, 0.16), transparent 60%)',
-      'radial-gradient(900px 520px at 12% -8%, rgba(25, 185, 130, 0.08), transparent 58%)',
-      'radial-gradient(1000px 700px at 50% 116%, rgba(56, 78, 120, 0.1), transparent 65%)',
-    ].join(', '),
+    app: '#0e0f11',
+    // **The same ground as the page, separated by its hairline border.** The
+    // previous dark header was a step lighter than the page; Graphite reads
+    // the title bar as part of the page, the way light mode's quieter bar
+    // does, and the sidebar stays the most separated ground either way.
+    header: '#0e0f11',
+    // No wash at all. A glow is a colour, and the point of this palette is
+    // that the page has none.
+    gradient: 'none',
   },
 
   surface: {
-    // Composites to about #111823 over the page -- the card value read off the
-    // reference. The alphas are chosen for that result rather than picked
-    // directly, because what the eye sees is the blend, not the token.
-    1: 'rgba(20, 28, 40, 0.72)',
-    2: 'rgba(4, 7, 12, 0.5)',
-    3: 'rgba(28, 38, 53, 0.94)',
-    4: 'rgba(4, 7, 12, 0.7)',
-    solid: '#111823',
+    // Opaque, unlike light mode's frosted ones: with no gradient behind
+    // them there is nothing for a translucent surface to show through.
+    // **2 and 4 are a step LIGHTER than 1 here**, where the previous dark
+    // values recessed them -- a panel inside a card is set off by a lift,
+    // not a well. Tracks and other thin inner grounds still take a border
+    // token, as CLAUDE.md's surface note says.
+    1: '#141518',
+    2: '#18191c',
+    3: '#1b1d21',
+    4: '#1c1e22',
+    solid: '#141518',
   },
 
   border: {
-    soft: 'rgba(148, 178, 214, 0.08)',
-    base: 'rgba(148, 178, 214, 0.14)',
-    strong: 'rgba(148, 178, 214, 0.26)',
+    soft: '#1a1c20',
+    base: '#222429',
+    strong: '#30333a',
   },
 
   fg: {
-    primary: '#e6edf5',
-    secondary: '#9aa8ba',
-    // Kept above the popover surface, which is the lightest ground in this mode
-    // and therefore the one that binds -- dark mode raises elevated surfaces
-    // towards the light, so the dimmest text has less room here than the page
-    // background suggests. An earlier #8496ac measured 4.4:1 and failed.
-    muted: '#8fa0b4',
+    primary: '#edeef0',
+    secondary: '#a3a8b0',
+    // Bound by the popover surface (#1b1d21), the lightest ground in this
+    // mode: 5.4:1 there.
+    muted: '#8d929b',
   },
 
   shadow: {
-    // Deeper than the light mode's, and tighter. Against a near-black ground a
-    // wide soft shadow is a smudge rather than a lift, so the separation has to
-    // come from the surface being lighter than the page instead.
-    soft: '0 1px 2px rgba(0, 0, 0, 0.4)',
-    card: '0 1px 3px rgba(0, 0, 0, 0.45), 0 8px 20px -14px rgba(0, 0, 0, 0.7)',
-    raised:
-      '0 4px 12px rgba(0, 0, 0, 0.55), 0 18px 36px -18px rgba(0, 0, 0, 0.75)',
+    // Separation comes from borders now, so cards cast nothing; only what
+    // floats above the page -- a menu, a popover -- keeps a shadow.
+    soft: '0 1px 2px rgba(0, 0, 0, 0.3)',
+    card: 'none',
+    raised: '0 8px 24px rgba(0, 0, 0, 0.5)',
   },
 
   radius: RADIUS,
@@ -467,65 +461,57 @@ export const darkTokens: PortalTokens = {
   blur: 'blur(14px) saturate(1.3)',
 
   accent: {
-    // Emerald, from the reference, replacing the lightened brand teal.
-    //
-    // It stays in the brand's hue family -- the logo tile's #12665E is a
-    // green-teal and sits happily beside this -- while being the far stronger
-    // signal at this background value, which is why the reference uses it for
-    // the primary button, the active nav item and its indicator all at once.
-    base: '#19b982',
-    hover: '#2ed49a',
-    subtle: 'rgba(25, 185, 130, 0.14)',
-    // **Dark text on the fill, where the reference uses white.** White on this
-    // green measures 2.5:1 and fails AA outright; no emerald light enough to
-    // still read as emerald will carry white text. The contrast test caught it.
-    on: '#04231a',
-    ring: '#19b982',
-    alt: '#8b8cf0',
-    altOn: '#0d0f2b',
+    // A calmer emerald than the #19b982 it replaced, still in the logo
+    // tile's (#12665E) hue family. Dark text on the fill, as before: white
+    // on an emerald light enough to read as one fails AA.
+    base: '#3cb58f',
+    hover: '#52c7a2',
+    subtle: 'rgba(60, 181, 143, 0.12)',
+    on: '#06231a',
+    ring: '#3cb58f',
+    // Neutral, where it was lavender: the relations graph fills its focused
+    // node from this (see palette.secondary), and a second accent hue is
+    // exactly what made the old dark mode look busy.
+    alt: '#2a2d33',
+    altOn: '#edeef0',
   },
 
+  // Desaturated -- coral, ochre and sage rather than hot pink, orange and
+  // bright green -- so a table of statuses reads as information, not alarm.
   status: {
     positive: {
-      // Pulled towards the accent's hue so a healthy score and the primary
-      // action are recognisably the same green rather than two near-misses.
-      bg: '#1a9e63',
-      bgSubdued: '#0d2b1e',
-      fg: '#04240f',
-      fgSubdued: '#4fd18a',
-      border: 'rgba(26, 158, 99, 0.34)',
+      bg: '#4e9e7b',
+      bgSubdued: '#16231d',
+      fg: '#06231a',
+      fgSubdued: '#6cc49a',
+      border: 'rgba(108, 196, 154, 0.3)',
     },
     warning: {
-      bg: '#d98c14',
-      bgSubdued: '#2e2109',
+      bg: '#c29245',
+      bgSubdued: '#241e12',
       fg: '#2a1a00',
-      fgSubdued: '#f0b45a',
-      border: 'rgba(217, 140, 20, 0.34)',
+      fgSubdued: '#d7a757',
+      border: 'rgba(215, 167, 87, 0.3)',
     },
     negative: {
-      bg: '#e04561',
-      bgSubdued: '#2f1219',
+      bg: '#c9726a',
+      bgSubdued: '#261818',
       fg: '#2c0410',
-      fgSubdued: '#f5808f',
-      border: 'rgba(224, 69, 97, 0.34)',
+      fgSubdued: '#e28a80',
+      border: 'rgba(226, 138, 128, 0.3)',
     },
   },
 
   nav: {
-    // The darkest ground in the mode, and green-cast to match the light
-    // theme's sidebar -- a green sidebar in one mode and a blue one in the
-    // other would read as two products. Deeper than the page rather than
-    // level with it: at 0.8 over the old page this composited to #0b1019,
-    // within one unit of the page itself.
-    background: 'rgba(5, 11, 9, 0.88)',
-    color: '#93a8a0',
-    selectedColor: '#e4efe9',
-    indicator: '#19b982',
-    hoverBackground: 'rgba(25, 185, 130, 0.14)',
-    submenuBackground: 'rgba(13, 23, 20, 0.96)',
-    // Lighter than the light theme's is dark, for the same reason: it has to
-    // carry against a near-black sidebar rather than a near-white one.
-    border: 'rgba(150, 205, 186, 0.3)',
+    // The darkest ground in the mode, and neutral like the rest: the green
+    // cast it used to carry was one of the three undertones that clashed.
+    background: '#0a0b0c',
+    color: '#a3a8b0',
+    selectedColor: '#edeef0',
+    indicator: '#3cb58f',
+    hoverBackground: 'rgba(255, 255, 255, 0.04)',
+    submenuBackground: '#141518',
+    border: '#1e2024',
   },
 };
 
