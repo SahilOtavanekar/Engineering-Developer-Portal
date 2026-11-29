@@ -1,6 +1,7 @@
 import { ConfigReader } from '@backstage/config';
 import { mockServices } from '@backstage/backend-test-utils';
 import {
+  countPeople,
   isNotAPerson,
   mainAddress,
   normaliseAddress,
@@ -237,5 +238,21 @@ describe('mainAddress', () => {
     expect(mainAddress(undefined, 'makarand.r.prabhu@gmail.com')).toBe(
       'makarand.r.prabhu@gmail.com',
     );
+  });
+});
+
+describe('countPeople', () => {
+  const addresses = [
+    'makarand.prabhu@demandai.co',
+    'makarand.r.prabhu@gmail.com',
+    'brijesh.gupta@demandai.co',
+  ];
+
+  it('counts a person with two addresses once', () => {
+    expect(countPeople(register(), addresses)).toBe(2);
+  });
+
+  it('counts addresses when there is no register', () => {
+    expect(countPeople(undefined, addresses)).toBe(3);
   });
 });

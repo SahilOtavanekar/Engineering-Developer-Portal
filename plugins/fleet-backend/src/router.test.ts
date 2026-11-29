@@ -235,6 +235,22 @@ describe('createRouter', () => {
   });
 
   describe('active contributors', () => {
+    it('counts authors as people, not addresses, in the window and over the lifetime', async () => {
+      // leadwire read "Authors (90d) 2" for one person under two addresses.
+      await seedWithCommits([
+        { hash: 'a', authorEmail: 'ada@demandai.co', authorName: 'Ada' },
+        { hash: 'b', authorEmail: 'ada.l@gmail.com', authorName: 'A Lovelace' },
+        { hash: 'c', authorEmail: 'alan@demandai.co', authorName: 'Alan T' },
+      ]);
+
+      const res = await request(await app(AuthorizeResult.ALLOW, register()))
+        .get(url)
+        .expect(200);
+
+      expect(res.body.activity.authors).toBe(2);
+      expect(res.body.lifetime.authors).toBe(2);
+    });
+
     it('names them, resolved onto one person per human', async () => {
       await seedWithCommits([
         { hash: 'a', authorEmail: 'ada@demandai.co', authorName: 'Ada' },

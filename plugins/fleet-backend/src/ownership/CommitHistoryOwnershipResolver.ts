@@ -1,4 +1,8 @@
 import type { CommitStore } from '../database/CommitStore';
+import {
+  mergeByPerson,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import type {
   OwnershipCandidate,
   OwnershipProposal,
@@ -21,11 +25,22 @@ export interface CommitHistoryOwnershipResolverOptions {
    * owner on the strength of a single drive-by change.
    */
   minimumCommits?: number;
+  /**
+   * Counts a registered person's addresses together, so someone who commits
+   * from two is ranked and measured as one. Absent means per address.
+   */
+  identity?: IdentityRegister;
 }
 
 const DEFAULT_CANDIDATE_LIMIT = 3;
 const DEFAULT_MINIMUM_SHARE = 0.5;
 const DEFAULT_MINIMUM_COMMITS = 3;
+
+/**
+ * Addresses read before merging them per person. A repository's 90 days here
+ * have at most a handful of authors, so this reaches every one of them.
+ */
+const CONTRIBUTION_SCAN = 50;
 
 /**
  * Proposes an owner from who has been committing.
@@ -48,12 +63,14 @@ export class CommitHistoryOwnershipResolver implements OwnershipResolver {
   private readonly candidateLimit: number;
   private readonly minimumShare: number;
   private readonly minimumCommits: number;
+  private readonly identity?: IdentityRegister;
 
   constructor(options: CommitHistoryOwnershipResolverOptions) {
     this.commits = options.commits;
     this.candidateLimit = options.candidateLimit ?? DEFAULT_CANDIDATE_LIMIT;
     this.minimumShare = options.minimumShare ?? DEFAULT_MINIMUM_SHARE;
     this.minimumCommits = options.minimumCommits ?? DEFAULT_MINIMUM_COMMITS;
+    this.identity = options.identity;
   }
 
   async resolve(
@@ -61,11 +78,16 @@ export class CommitHistoryOwnershipResolver implements OwnershipResolver {
     since: Date,
     windowDays: number,
   ): Promise<OwnershipProposal> {
-    const authors = await this.commits.topAuthorsSince(
-      repositoryId,
-      since,
-      this.candidateLimit,
-    );
+    // Wider than the candidates kept, then merged per person: two addresses
+    // that each miss the top few can together lead.
+    const authors = mergeByPerson(
+      this.identity,
+      await this.commits.topAuthorsSince(
+        repositoryId,
+        since,
+        Math.max(this.candidateLimit, CONTRIBUTION_SCAN),
+      ),
+    ).slice(0, this.candidateLimit);
     const windowCommits = await this.commits.attributedCommitsSince(
       repositoryId,
       since,

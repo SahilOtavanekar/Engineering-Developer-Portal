@@ -27,6 +27,7 @@ import type {
 import { deriveProblems } from '@internal/backstage-plugin-fleet-common';
 import type { ProductivityService } from './productivity/ProductivityService';
 import {
+  countPeople,
   EMPTY_IDENTITY_REGISTER,
   isNotAPerson,
   resolveEngineer,
@@ -537,15 +538,25 @@ export async function createRouter(
       const since = new Date(
         now().getTime() - activityWindowDays * 24 * 60 * 60 * 1000,
       );
-      const [activity, lifetime, firstCommit, contributions] =
-        await Promise.all([
-          commits.activitySince(record.id, since),
-          commits.lifetime(record.id),
-          commits.firstCommit(record.id),
-          // Reuses the grouped author query the ownership resolvers use, so
-          // the names here cannot disagree with the ownership candidates.
-          commits.topAuthorsSince(record.id, since, CONTRIBUTOR_LIMIT),
-        ]);
+      const [
+        activity,
+        lifetime,
+        firstCommit,
+        contributions,
+        recentAuthorEmails,
+        lifetimeAuthorEmails,
+      ] = await Promise.all([
+        commits.activitySince(record.id, since),
+        commits.lifetime(record.id),
+        commits.firstCommit(record.id),
+        // Reuses the grouped author query the ownership resolvers use, so
+        // the names here cannot disagree with the ownership candidates.
+        commits.topAuthorsSince(record.id, since, CONTRIBUTOR_LIMIT),
+        // The card's two author counts, as people: one person committing
+        // under two addresses read as two authors (leadwire, exp).
+        commits.authorEmails(record.id, since),
+        commits.authorEmails(record.id),
+      ]);
       const [
         latestScore,
         scoreHistory,
@@ -654,7 +665,7 @@ export async function createRouter(
         activity: {
           windowDays: activityWindowDays,
           commits: activity.commits,
-          authors: activity.authors,
+          authors: countPeople(identity, recentAuthorEmails),
         },
         branches: {
           // Named explicitly rather than spread. `BranchSummary` is the
@@ -682,7 +693,7 @@ export async function createRouter(
         contributors,
         lifetime: {
           commits: lifetime.commits,
-          authors: lifetime.authors,
+          authors: countPeople(identity, lifetimeAuthorEmails),
           firstCommitAt: iso(lifetime.firstCommitAt ?? null),
           lastCommitAt: iso(lifetime.lastCommitAt ?? null),
         },

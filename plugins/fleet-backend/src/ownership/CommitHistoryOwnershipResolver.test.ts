@@ -1,5 +1,10 @@
+import { ConfigReader } from '@backstage/config';
 import type { BitbucketCommit, BitbucketRepository } from '../bitbucket/types';
 import { CommitStore } from '../database/CommitStore';
+import {
+  readIdentityRegister,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import { RepositoryStore } from '../database/RepositoryStore';
 import {
   startFleetTestDatabase,
@@ -46,6 +51,28 @@ const ADA = { name: 'Ada Lovelace', email: 'ada@demandai.co' };
 const ALAN = { name: 'Alan Turing', email: 'alan@demandai.co' };
 const GRACE = { name: 'Grace Hopper', email: 'grace@demandai.co' };
 
+/** Prashant Chaudhari commits from two addresses; the register knows both. */
+const PRASHANT = {
+  name: 'Prashant Chaudhari',
+  email: 'prashant.chaudhari@demandai.co',
+};
+const PRASHANT_ALIAS = {
+  name: 'Prashant Chaudhari',
+  email: 'prashantchaudhari@demandai.co',
+};
+const identity = (): IdentityRegister =>
+  readIdentityRegister(
+    new ConfigReader({
+      people: {
+        'prashant-chaudhari': {
+          name: PRASHANT.name,
+          email: PRASHANT.email,
+          aliases: [PRASHANT_ALIAS.email],
+        },
+      },
+    }),
+  );
+
 describe('CommitHistoryOwnershipResolver', () => {
   let db: FleetTestDatabase;
   let commits: CommitStore;
@@ -57,6 +84,7 @@ describe('CommitHistoryOwnershipResolver', () => {
       candidateLimit: number;
       minimumShare: number;
       minimumCommits: number;
+      identity: IdentityRegister;
     }> = {},
   ) => new CommitHistoryOwnershipResolver({ commits, ...options });
 
@@ -328,5 +356,54 @@ describe('CommitHistoryOwnershipResolver', () => {
 
   it('names its source', () => {
     expect(build().source).toBe('commit-history');
+  });
+
+  describe('a person with two addresses', () => {
+    it('counts their commits together, under their main address', async () => {
+      // Split across two addresses Prashant leads with neither (4 of 9 is
+      // under half); as one person he has 6 of 9.
+      await commits.insertMany(repositoryId, [
+        ...commitsBy(PRASHANT, 2),
+        ...commitsBy(PRASHANT_ALIAS, 4, { offset: 10 }),
+        ...commitsBy(ALAN, 3, { offset: 20 }),
+      ]);
+
+      const proposal = await build({ identity: identity() }).resolve(
+        repositoryId,
+        SINCE,
+        WINDOW_DAYS,
+      );
+
+      expect(proposal.proposed).toMatchObject({
+        name: 'Prashant Chaudhari',
+        email: 'prashant.chaudhari@demandai.co',
+        commits: 6,
+      });
+      expect(proposal.candidates.map(c => [c.email, c.commits])).toEqual([
+        ['prashant.chaudhari@demandai.co', 6],
+        ['alan@demandai.co', 3],
+      ]);
+    });
+
+    it('finds them when neither address alone makes the top few', async () => {
+      await commits.insertMany(repositoryId, [
+        ...commitsBy(ADA, 5),
+        ...commitsBy(ALAN, 4, { offset: 10 }),
+        ...commitsBy(GRACE, 4, { offset: 20 }),
+        ...commitsBy(PRASHANT, 3, { offset: 30 }),
+        ...commitsBy(PRASHANT_ALIAS, 3, { offset: 40 }),
+      ]);
+
+      const proposal = await build({
+        identity: identity(),
+        candidateLimit: 3,
+      }).resolve(repositoryId, SINCE, WINDOW_DAYS);
+
+      expect(proposal.candidates[0]).toMatchObject({
+        email: 'prashant.chaudhari@demandai.co',
+        commits: 6,
+      });
+      expect(proposal.candidates).toHaveLength(3);
+    });
   });
 });

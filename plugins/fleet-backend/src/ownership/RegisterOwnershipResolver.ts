@@ -1,6 +1,12 @@
 import type { CommitStore } from '../database/CommitStore';
 import type { RepositoryStore } from '../database/RepositoryStore';
 import {
+  mainAddress,
+  mergeByPerson,
+  normaliseAddress,
+  type IdentityRegister,
+} from '../identity/identityRegister';
+import {
   EMPTY_OWNERSHIP_REGISTER,
   type OwnershipRegister,
 } from './ownershipRegister';
@@ -15,6 +21,11 @@ export interface RegisterOwnershipResolverOptions {
   register?: OwnershipRegister;
   repositories: RepositoryStore;
   commits: CommitStore;
+  /**
+   * Counts a confirmed owner's commits across all their addresses. Absent
+   * means the address the ownership register names, alone.
+   */
+  identity?: IdentityRegister;
 }
 
 /**
@@ -48,11 +59,13 @@ export class RegisterOwnershipResolver implements OwnershipResolver {
   private readonly register: OwnershipRegister;
   private readonly repositories: RepositoryStore;
   private readonly commits: CommitStore;
+  private readonly identity?: IdentityRegister;
 
   constructor(options: RegisterOwnershipResolverOptions) {
     this.register = options.register ?? EMPTY_OWNERSHIP_REGISTER;
     this.repositories = options.repositories;
     this.commits = options.commits;
+    this.identity = options.identity;
   }
 
   /** How many repositories the register can answer for, for startup logging. */
@@ -86,13 +99,16 @@ export class RegisterOwnershipResolver implements OwnershipResolver {
     // Commit counts are shown alongside a confirmed owner, never used to rank
     // one: the register's order is the answer, and an owner who has not
     // committed lately is still the owner.
-    const contributions = await this.commits.topAuthorsSince(
-      repositoryId,
-      since,
-      50,
+    // Per person: a confirmed owner's commits under every address they use.
+    const contributions = mergeByPerson(
+      this.identity,
+      await this.commits.topAuthorsSince(repositoryId, since, 50),
     );
     const commitsByEmail = new Map(
-      contributions.map(entry => [entry.email, entry.commits]),
+      contributions.map(entry => [
+        normaliseAddress(entry.email),
+        entry.commits,
+      ]),
     );
 
     const candidates: OwnershipCandidate[] = owners.map(key => {
@@ -100,7 +116,10 @@ export class RegisterOwnershipResolver implements OwnershipResolver {
       return {
         name: person.name,
         email: person.email,
-        commits: commitsByEmail.get(person.email) ?? 0,
+        commits:
+          commitsByEmail.get(
+            normaliseAddress(mainAddress(this.identity, person.email)),
+          ) ?? 0,
       };
     });
 

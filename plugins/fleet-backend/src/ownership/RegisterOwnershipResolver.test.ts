@@ -1,5 +1,7 @@
+import { ConfigReader } from '@backstage/config';
 import type { BitbucketCommit, BitbucketRepository } from '../bitbucket/types';
 import { CommitStore } from '../database/CommitStore';
+import { readIdentityRegister } from '../identity/identityRegister';
 import { RepositoryStore } from '../database/RepositoryStore';
 import {
   startFleetTestDatabase,
@@ -129,6 +131,33 @@ describe('RegisterOwnershipResolver', () => {
 
     expect(proposal.proposed?.commits).toBe(12);
     expect(proposal.windowCommits).toBe(12);
+  });
+
+  it("counts a confirmed owner's commits across all their addresses", async () => {
+    const identity = readIdentityRegister(
+      new ConfigReader({
+        people: {
+          'brijesh-gupta': {
+            name: BRIJESH.name,
+            email: BRIJESH.email,
+            aliases: ['brijesh@laptop.local'],
+          },
+        },
+      }),
+    );
+    await commits.insertMany(repositoryId, [
+      ...commitsBy(BRIJESH.email, 2),
+      ...commitsBy('brijesh@laptop.local', 9),
+    ]);
+
+    const proposal = await new RegisterOwnershipResolver({
+      register: registerOf({ 'oxp-backend': ['brijesh'] }),
+      repositories,
+      commits,
+      identity,
+    }).resolve(repositoryId, SINCE, WINDOW_DAYS);
+
+    expect(proposal.proposed?.commits).toBe(11);
   });
 
   it('proposes nobody for a repository the register does not mention', async () => {

@@ -533,18 +533,24 @@ export const fleetPlugin = createBackendPlugin({
               logger,
               resolvers: [
                 // First, and the only source that confirms rather than infers.
+                // All three count a person's commits across every address the
+                // identity register gives them, not per address -- so one
+                // person under two addresses is one candidate with one share.
                 new RegisterOwnershipResolver({
                   register,
                   repositories,
                   commits,
+                  identity,
                 }),
                 new PermissionOwnershipResolver({
                   client: newClient(),
                   commits,
                   repositories,
+                  identity,
                 }),
                 new CommitHistoryOwnershipResolver({
                   commits,
+                  identity,
                   candidateLimit:
                     ownershipConfig?.getOptionalNumber('candidates') ??
                     undefined,

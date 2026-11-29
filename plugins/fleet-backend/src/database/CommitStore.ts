@@ -397,6 +397,23 @@ export class CommitStore {
   }
 
   /**
+   * The distinct addresses behind non-merge commits, since a date or over the
+   * whole history. For counting people through the identity register, which a
+   * count of addresses cannot do: one person under two addresses is two.
+   */
+  async authorEmails(repositoryId: number, since?: Date): Promise<string[]> {
+    const query = this.db('commit')
+      .where({ repository_id: repositoryId })
+      .where('parent_count', '<', 2)
+      .whereNotNull('author_email');
+    if (since) query.where('committed_at', '>=', since);
+    const rows = (await query.distinct('author_email')) as Array<{
+      author_email: string;
+    }>;
+    return rows.map(row => row.author_email);
+  }
+
+  /**
    * Who committed most within a window, busiest first.
    *
    * Grouped by email rather than by name: the same person commits as "Ada
