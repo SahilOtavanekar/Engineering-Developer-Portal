@@ -1529,9 +1529,17 @@ option:checked {
    Behind the lg breakpoint because that is the only place the column exists.
    Below 1280px CatalogFilterLayout.Filters renders a button and a drawer
    rather than a grid item, so none of this applies and the drawer is
-   untouched. */
+   untouched.
+
+   **Every lg-2 rule here skips a column that is also xs-12.** The catalog
+   graph page's filter column is 'xs={12} lg={2}' where the catalog's is
+   'lg={2}' alone, and unscoped these rules took the graph page's whole row:
+   its graph sits in a zero-basis grid item, which a full row never wraps, so
+   the graph rendered 0px wide and the page showed nothing but its filters
+   (found 2026-11-29). Material UI's own class names, so the selector holds in
+   a production build where the plugin's class names are shortened. */
 @media (min-width: 1280px) {
-  [class*="MuiGrid-grid-lg-2"],
+  [class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]),
   [class*="MuiGrid-grid-lg-10"] {
     flex-basis: 100%;
     max-width: 100%;
@@ -1541,14 +1549,31 @@ option:checked {
   }
 }
 
+/* The catalog graph on a narrow screen, with its filters open.
+
+   Below the lg breakpoint the page puts its filters on a row of their own
+   ('xs={12}') and gives the graph 'xs' -- grow from a zero basis. A zero-basis
+   item fits on any line, so it never wraps below the full-width filters: it
+   stays on their row at 0px and the graph vanishes the moment Filters is
+   pressed. This is the page's own layout, not a portal rule; a full basis
+   makes the graph wrap onto the next row at full width. Above lg the filters
+   are a 2-of-12 column and the zero basis is what lets the graph fill the
+   rest, so it is left alone there. */
+@media (max-width: 1279.95px) {
+  [class*="MuiGrid-grid-lg-2"][class*="MuiGrid-grid-xs-12"] + [class*="MuiGrid-grid-xs-true"] {
+    flex-basis: 100%;
+  }
+}
+
 /* The catalog's filter column, given the table's card treatment. Of the
    filters only UserListPicker renders a Card, so the MuiPaper override had
    bordered exactly one filter and left Kind, Type, Owner and Tags -- bare
    Boxes with no class -- floating. Selected by the grid width that
    CatalogFilterLayout.Filters uses, because nothing identifies the column
-   itself. Nothing else in this portal uses lg={2}: our own pages use Flex,
-   entity pages use a CSS grid. */
-[class*="MuiGrid-grid-lg-2"] {
+   itself. The only other lg={2} in this portal is the catalog graph page's
+   filter column, which the xs-12 exclusion above keeps out; our own pages use
+   Flex, entity pages use a CSS grid. */
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) {
   align-self: flex-start;
   padding: 8px 14px;
   border: 1px solid ${divider};
@@ -1575,7 +1600,7 @@ option:checked {
    a third filter -- or a narrow window -- moves to a second line instead of
    crushing them. The hidden Kind and user-list pickers render null and so are
    not children here at all. */
-[class*="MuiGrid-grid-lg-2"] > * {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) > * {
   flex: 0 1 17rem;
   min-width: 12rem;
 }
@@ -1591,13 +1616,13 @@ option:checked {
    label over its input is right. In a horizontal band it is what makes two
    dropdowns 136px tall, so the label element becomes a flex row and the text
    sits alongside. */
-[class*="MuiGrid-grid-lg-2"] > [class*="MuiBox-root"] {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) > [class*="MuiBox-root"] {
   padding: 0;
 }
-[class*="MuiGrid-grid-lg-2"] [class*="MuiBox-root"] [class*="MuiBox-root"] {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) [class*="MuiBox-root"] [class*="MuiBox-root"] {
   margin: 0;
 }
-[class*="MuiGrid-grid-lg-2"] label[class*="MuiTypography-root"] {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) label[class*="MuiTypography-root"] {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1616,7 +1641,7 @@ option:checked {
    'min-width: 0' belongs on the control alone, because a flex item otherwise
    refuses to go below its content's minimum, which for a select with two icons
    is wider than the space available. */
-[class*="MuiGrid-grid-lg-2"] label[class*="MuiTypography-root"] > span {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) label[class*="MuiTypography-root"] > span {
   /* **'position: static' is the other half of removing the 24px offset.** The
      picker's label is absolutely positioned INTO the space that the input's
      'margin-top: 24px' reserves -- the two are a pair. Zeroing the margin
@@ -1627,7 +1652,7 @@ option:checked {
   position: static;
   flex: 0 0 auto;
 }
-[class*="MuiGrid-grid-lg-2"] label[class*="MuiTypography-root"] > div {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) label[class*="MuiTypography-root"] > div {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1640,7 +1665,7 @@ option:checked {
 
    Scoped to the filter band, because everywhere else in the portal the label
    genuinely is above its input and the offset is doing its job. */
-[class*="MuiGrid-grid-lg-2"] [class*="MuiInputBase-root"] {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) [class*="MuiInputBase-root"] {
   margin-top: 0;
 }
 
@@ -1693,7 +1718,7 @@ option:checked {
 }
 
 /* The inner Card would otherwise double-border inside that one. */
-[class*="MuiGrid-grid-lg-2"] [class*="MuiPaper"] {
+[class*="MuiGrid-grid-lg-2"]:not([class*="MuiGrid-grid-xs-12"]) [class*="MuiPaper"] {
   border: none;
   box-shadow: none;
   background: transparent;
