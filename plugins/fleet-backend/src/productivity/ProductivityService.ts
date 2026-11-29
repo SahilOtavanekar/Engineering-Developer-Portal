@@ -8,13 +8,8 @@ import type {
   ProductivityStore,
   ProductivityWindow,
 } from '../database/ProductivityStore';
-import { normaliseName } from '../ownership/identity';
-import {
-  isNotAPerson,
-  resolveEngineer,
-  type IdentityRegister,
-  type RegisteredEngineer,
-} from '../identity/identityRegister';
+import type { IdentityRegister } from '../identity/identityRegister';
+import { buildEngineerDirectory, type Engineer } from './engineerDirectory';
 
 export interface ProductivityServiceOptions {
   store: ProductivityStore;
@@ -24,16 +19,18 @@ export interface ProductivityServiceOptions {
 
 /** A mutable accumulator, one per person, before it becomes a view object. */
 interface Tally {
-  person: RegisteredEngineer;
+  person: Engineer;
   commits: number;
-  activeRepositories: number;
   lastCommitAt?: Date;
   created: number;
   mergedOwn: number;
   reviewed: number;
   approved: number;
   merged: number;
-  averageMergeHours?: number;
+  /** Merge hours summed over merged pull requests, for a weighted mean. */
+  mergeHours: number;
+  /** How many merged pull requests `mergeHours` covers. */
+  mergedWithHours: number;
   trend: Map<number, number>;
   /** Repository slug to commits, summed across all of the person's addresses. */
   repositories: Map<string, number>;
@@ -44,16 +41,16 @@ interface Tally {
  *
  * The whole reason this exists as a service rather than a query: **commits and
  * pull requests identify people differently**. A commit carries an address and
- * no reliable name; a pull request carries a display name and an account id but
- * no address, because `GET /2.0/users/{account_id}` is 403 for this token. So
- * commits resolve through the identity register's addresses and pull requests
- * through its names, and both funnel into one person.
+ * no reliable name; a pull request carries a display name and no address,
+ * because `GET /2.0/users/{account_id}` is 403 for this token. Both carry the
+ * same Bitbucket account id. The engineer directory resolves each row -- the
+ * identity register first, then the account id -- so both sides funnel into
+ * one person, and someone the register has never heard of still gets a row of
+ * their own instead of waiting for a release.
  *
- * Measured on this estate: **332 of 332 pull request authors matched a
- * registered name**, and every one of the 29 commit addresses resolves. Anything
- * that fails is reported in `unattributed` rather than dropped -- an engineer
- * missing from the register looks exactly like one who did nothing, and only one
- * of those is worth a conversation.
+ * Anything neither can identify is reported in `unattributed` rather than
+ * dropped -- an engineer missing from the figures looks exactly like one who
+ * did nothing, and only one of those is worth a conversation.
  *
  * Costs no Bitbucket requests: every figure comes from data already stored.
  */
@@ -83,16 +80,6 @@ export class ProductivityService {
     this.logger = options.logger;
   }
 
-  /** Normalised display name to person, for the pull request side. */
-  private nameIndex(): Map<string, RegisteredEngineer> {
-    const index = new Map<string, RegisteredEngineer>();
-    for (const person of this.register.people) {
-      const key = normaliseName(person.name);
-      if (key && !index.has(key)) index.set(key, person);
-    }
-    return index;
-  }
-
   async overview(window: ProductivityWindow): Promise<ProductivityOverview> {
     const trendBucket = bucketForWindow(window.since, window.until);
     const [
@@ -113,24 +100,40 @@ export class ProductivityService {
       this.store.repositoriesByAuthor(window),
     ]);
 
-    const byName = this.nameIndex();
+    // Account ids read `?? null` so a row from an older shape still resolves.
+    const directory = buildEngineerDirectory({
+      register: this.register,
+      logger: this.logger,
+      commits: commits.map(row => ({
+        email: row.email,
+        accountId: row.accountId ?? null,
+        name: row.name ?? null,
+        commits: row.commits,
+      })),
+      pullRequests: [...authored, ...participation, ...mergedBy].map(row => ({
+        name: row.name,
+        accountId: row.accountId ?? null,
+      })),
+    });
+
     const tallies = new Map<string, Tally>();
     const unknownAddresses = new Set<string>();
     const unknownNames = new Set<string>();
     let unattributedCommits = 0;
 
-    const tally = (person: RegisteredEngineer): Tally => {
+    const tally = (person: Engineer): Tally => {
       const existing = tallies.get(person.key);
       if (existing) return existing;
       const fresh: Tally = {
         person,
         commits: 0,
-        activeRepositories: 0,
         created: 0,
         mergedOwn: 0,
         reviewed: 0,
         approved: 0,
         merged: 0,
+        mergeHours: 0,
+        mergedWithHours: 0,
         trend: new Map(),
         repositories: new Map(),
       };
@@ -138,19 +141,24 @@ export class ProductivityService {
       return fresh;
     };
 
+    const engineerOf = (
+      email: string,
+      accountId: string | null | undefined,
+    ) => {
+      const attribution = directory.forCommit(email, accountId ?? null);
+      return attribution.kind === 'engineer' ? attribution.engineer : undefined;
+    };
+
     for (const row of commits) {
-      if (isNotAPerson(this.register, row.email)) continue;
-      const person = resolveEngineer(this.register, row.email);
-      if (!person) {
+      const attribution = directory.forCommit(row.email, row.accountId ?? null);
+      if (attribution.kind === 'not-a-person') continue;
+      if (attribution.kind === 'unattributed') {
         unknownAddresses.add(row.email);
         unattributedCommits += row.commits;
         continue;
       }
-      const t = tally(person);
+      const t = tally(attribution.engineer);
       t.commits += row.commits;
-      // Deliberately a max, not a sum: the same repository can appear under two
-      // of one person's addresses, and adding them would overstate their reach.
-      t.activeRepositories = Math.max(t.activeRepositories, row.repositories);
       if (
         row.lastCommitAt &&
         (!t.lastCommitAt || row.lastCommitAt > t.lastCommitAt)
@@ -160,8 +168,7 @@ export class ProductivityService {
     }
 
     for (const row of trend) {
-      if (isNotAPerson(this.register, row.email)) continue;
-      const person = resolveEngineer(this.register, row.email);
+      const person = engineerOf(row.email, row.accountId);
       if (!person) continue;
       const t = tally(person);
       const stamp = row.start.getTime();
@@ -169,8 +176,7 @@ export class ProductivityService {
     }
 
     for (const row of authorRepositories) {
-      if (isNotAPerson(this.register, row.email)) continue;
-      const person = resolveEngineer(this.register, row.email);
+      const person = engineerOf(row.email, row.accountId);
       if (!person) continue;
       const t = tally(person);
       // Summed, not replaced: two addresses for one human contributing to the
@@ -182,27 +188,35 @@ export class ProductivityService {
       );
     }
 
-    const resolveByName = (name: string): RegisteredEngineer | undefined => {
-      const person = byName.get(normaliseName(name));
+    const engineerOfPullRequest = (
+      name: string,
+      accountId: string | null | undefined,
+    ) => {
+      // A bot's pull requests are nobody's: left out, not reported, since
+      // there is no one to add to the register.
+      if (directory.excludesAccount(accountId ?? null)) return undefined;
+      const person = directory.forPullRequest(name, accountId ?? null);
       if (!person) unknownNames.add(name);
       return person;
     };
 
     for (const row of authored) {
-      const person = resolveByName(row.name);
+      const person = engineerOfPullRequest(row.name, row.accountId);
       if (!person) continue;
       const t = tally(person);
       t.created += row.created;
       t.mergedOwn += row.merged;
       if (row.averageMergeHours !== null) {
-        // One name per person on this side, so no weighting is needed; if that
-        // ever stops being true this becomes a weighted mean.
-        t.averageMergeHours = row.averageMergeHours;
+        // Weighted by merged pull requests: one person can arrive under two
+        // display names, and averaging the two averages would let a single
+        // pull request under one name count as much as fifty under the other.
+        t.mergeHours += row.averageMergeHours * row.merged;
+        t.mergedWithHours += row.merged;
       }
     }
 
     for (const row of participation) {
-      const person = resolveByName(row.name);
+      const person = engineerOfPullRequest(row.name, row.accountId);
       if (!person) continue;
       const t = tally(person);
       t.reviewed += row.reviewed;
@@ -210,7 +224,7 @@ export class ProductivityService {
     }
 
     for (const row of mergedBy) {
-      const person = resolveByName(row.name);
+      const person = engineerOfPullRequest(row.name, row.accountId);
       if (!person) continue;
       tally(person).merged += row.merged;
     }
@@ -229,8 +243,12 @@ export class ProductivityService {
         key: t.person.key,
         name: t.person.name,
         email: t.person.email,
+        unregistered: t.person.unregistered,
         commits: t.commits,
-        activeRepositories: t.activeRepositories,
+        // The repositories listed under the row, counted -- so the two can
+        // never disagree. Taking the larger of each address's own count, as
+        // this once did, showed Mann Bhandari "3" above a list of 4.
+        activeRepositories: t.repositories.size,
         lastCommitAt: t.lastCommitAt?.toISOString(),
         pullRequestsCreated: t.created,
         pullRequestsMergedOfTheirOwn: t.mergedOwn,
@@ -238,9 +256,9 @@ export class ProductivityService {
         pullRequestsApproved: t.approved,
         pullRequestsMerged: t.merged,
         averageMergeHours:
-          t.averageMergeHours === undefined
+          t.mergedWithHours === 0
             ? undefined
-            : Math.round(t.averageMergeHours * 10) / 10,
+            : Math.round((t.mergeHours / t.mergedWithHours) * 10) / 10,
         commitTrend: [...t.trend.entries()]
           .sort((a, b) => a[0] - b[0])
           .map(([stamp, n]) => ({

@@ -6,14 +6,27 @@ const NOW = new Date('2026-08-27T09:30:00.000Z');
 const period = (id: string) => buildPeriods(NOW).find(p => p.id === id)!;
 
 describe('buildPeriods', () => {
-  it('offers the five windows requirement 8 asks to filter by', () => {
+  it('offers the five windows requirement 8 asks to filter by, then all time', () => {
+    // The last 90 days stays first: it is the page's default and the fallback
+    // for an unknown id.
     expect(buildPeriods(NOW).map(p => p.id)).toEqual([
       'last-90-days',
       'this-month',
       'last-month',
       'this-quarter',
       'last-quarter',
+      'all-time',
     ]);
+  });
+
+  it('reaches back to the beginning for all time, up to now', () => {
+    // Older work has no other way onto the page: Mann Bhandari's commits from
+    // May and June fall outside every other window.
+    expect(period('all-time').label).toBe('All time');
+    expect(period('all-time').since.toISOString()).toBe(
+      '1970-01-01T00:00:00.000Z',
+    );
+    expect(period('all-time').until).toBeUndefined();
   });
 
   it('starts this month at the first of the month, UTC', () => {

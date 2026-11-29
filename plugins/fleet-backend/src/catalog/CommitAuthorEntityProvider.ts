@@ -14,6 +14,10 @@ import type {
 import type { OwnershipStore } from '../database/OwnershipStore';
 import { toUserEntityName } from './userEntityName';
 import {
+  resolveEngineer,
+  type IdentityRegister,
+} from '../identity/identityRegister';
+import {
   refreshWithOwnershipCatchUp,
   type OwnershipCatchUpOptions,
   type OwnershipReady,
@@ -36,6 +40,11 @@ export interface CommitAuthorEntityProviderOptions {
   /** When given, a first boot re-registers as soon as ownership resolves. */
   ownershipReady?: OwnershipReady;
   ownershipCatchUp?: OwnershipCatchUpOptions;
+  /**
+   * Names a registered person's User after their main address and their
+   * registered name, so their aliases do not become Users of their own.
+   */
+  identity?: IdentityRegister;
 }
 
 /**
@@ -63,6 +72,7 @@ export class CommitAuthorEntityProvider implements EntityProvider {
   private readonly logger: LoggerService;
   private readonly ownershipReady?: OwnershipReady;
   private readonly ownershipCatchUp?: OwnershipCatchUpOptions;
+  private readonly identity?: IdentityRegister;
   private connection?: EntityProviderConnection;
 
   constructor(options: CommitAuthorEntityProviderOptions) {
@@ -72,6 +82,7 @@ export class CommitAuthorEntityProvider implements EntityProvider {
     this.logger = options.logger;
     this.ownershipReady = options.ownershipReady;
     this.ownershipCatchUp = options.ownershipCatchUp;
+    this.identity = options.identity;
   }
 
   getProviderName(): string {
@@ -114,7 +125,21 @@ export class CommitAuthorEntityProvider implements EntityProvider {
     const seen = new Set<string>();
     let unusable = 0;
 
-    for (const author of authors) {
+    for (const candidate of authors) {
+      // A registered person is named by the register -- main address and
+      // name -- so an alias reduces to the same User as the main address
+      // and is dropped below as a duplicate, exactly as the repository
+      // provider points both at one owner.
+      const person = this.identity
+        ? resolveEngineer(this.identity, candidate.email)
+        : undefined;
+      const author = person
+        ? {
+            ...candidate,
+            email: person.email ?? candidate.email,
+            name: person.name,
+          }
+        : candidate;
       const name = toUserEntityName(author.email);
       if (!name) {
         unusable++;

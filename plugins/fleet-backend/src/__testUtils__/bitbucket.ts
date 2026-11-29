@@ -15,6 +15,7 @@ export function stubBitbucketClient(
     requestCount: 0,
     listRepositories: async () => [],
     listCommits: async () => [],
+    listBranchHistory: async () => ({ commits: [], complete: true }),
     listBranches: async () => [],
     countCommitsAhead: async () => ({ commits: 0, capped: false }),
     listDeployments: async () => [],

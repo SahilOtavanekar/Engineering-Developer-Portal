@@ -123,6 +123,30 @@ function hoursBetween(from: Date, to: Date | null): number | undefined {
 const CHUNK = 200;
 
 /**
+ * Restricts a merged-pull-request query to those merged at or after `since`.
+ *
+ * By `closed_at`, the merge itself. It used to be `updated_at`, which moves on
+ * any later comment, so a pull request merged months ago and commented on
+ * today counted in the 90-day review and size scores again. Rows stored
+ * before `closed_at` existed fall back to `updated_at`. Written with the query
+ * builder so the unit suite's SQLite runs it too.
+ *
+ * `table` qualifies the columns for a query that joins `repository`, which
+ * has an `updated_at` of its own.
+ */
+function mergedSince(since: Date, table?: string) {
+  const column = (name: string) => (table ? `${table}.${name}` : name);
+  return (builder: any) =>
+    builder
+      .where(column('closed_at'), '>=', since)
+      .orWhere((fallback: any) =>
+        fallback
+          .whereNull(column('closed_at'))
+          .andWhere(column('updated_at'), '>=', since),
+      );
+}
+
+/**
  * Pull request facts.
  *
  * Appended, not replaced: a merged pull request is immutable history. Open ones
@@ -266,6 +290,17 @@ export class PullRequestStore {
     return latest ? new Date(latest) : null;
   }
 
+  /**
+   * Bitbucket ids of the repository's pull requests stored open -- the ones
+   * to re-check, since a decline older than the watermark is never re-read.
+   */
+  async openPullRequestIds(repositoryId: number): Promise<number[]> {
+    const ids = await this.db('pull_request')
+      .where({ repository_id: repositoryId, state: 'OPEN' })
+      .pluck('pr_id');
+    return ids.map(Number);
+  }
+
   async count(repositoryId: number): Promise<number> {
     const row = await this.db('pull_request')
       .where({ repository_id: repositoryId })
@@ -330,18 +365,29 @@ export class PullRequestStore {
    * Newest first so that a budgeted sweep measures the window the score
    * actually reads before it works back through history nothing scores. The
    * first pass on this estate has about 389 to get through.
+   *
+   * With `since`, only those merged at or after it: the whole-history pull
+   * request read stores hundreds of old merged pull requests whose sizes
+   * nothing scores or shows.
    */
-  async pendingSizes(workspace: string, limit: number): Promise<PendingSize[]> {
+  async pendingSizes(
+    workspace: string,
+    limit: number,
+    since?: Date,
+  ): Promise<PendingSize[]> {
     if (limit <= 0) return [];
 
-    const rows = (await this.db('pull_request as pr')
+    const query = this.db('pull_request as pr')
       .join('repository as r', 'r.id', 'pr.repository_id')
       .where({
         'r.workspace': workspace,
         'pr.state': 'MERGED',
         'r.is_live': true,
       })
-      .whereNull('pr.lines_added')
+      .whereNull('pr.lines_added');
+    if (since) query.where(mergedSince(since, 'pr'));
+
+    const rows = (await query
       .orderBy('pr.updated_at', 'desc')
       .limit(limit)
       .select(
@@ -368,17 +414,18 @@ export class PullRequestStore {
   }
 
   /** How many merged pull requests are still waiting, for the pass to report. */
-  async pendingSizeCount(workspace: string): Promise<number> {
-    const row = await this.db('pull_request as pr')
+  async pendingSizeCount(workspace: string, since?: Date): Promise<number> {
+    const query = this.db('pull_request as pr')
       .join('repository as r', 'r.id', 'pr.repository_id')
       .where({
         'r.workspace': workspace,
         'pr.state': 'MERGED',
         'r.is_live': true,
       })
-      .whereNull('pr.lines_added')
-      .count({ n: '*' })
-      .first();
+      .whereNull('pr.lines_added');
+    if (since) query.where(mergedSince(since, 'pr'));
+
+    const row = await query.count({ n: '*' }).first();
     return Number((row as any)?.n ?? 0);
   }
 
@@ -413,7 +460,7 @@ export class PullRequestStore {
   async sizeSummary(repositoryId: number, since: Date): Promise<SizeSummary> {
     const rows = (await this.db('pull_request')
       .where({ repository_id: repositoryId, state: 'MERGED' })
-      .where('updated_at', '>=', since)
+      .where(mergedSince(since))
       .select(
         'lines_added',
         'lines_removed',
@@ -459,7 +506,7 @@ export class PullRequestStore {
   ): Promise<ReviewSummary> {
     const merged = (await this.db('pull_request')
       .where({ repository_id: repositoryId, state: 'MERGED' })
-      .where('updated_at', '>=', since)
+      .where(mergedSince(since))
       .select(
         'id',
         'author_account_id',
@@ -513,10 +560,11 @@ export class PullRequestStore {
       .count({ n: '*' })
       .first();
 
-    // `closed_at` is when it actually merged. Rows ingested before that column
-    // existed fall back to `updated_at`, which overstates the duration but is
-    // better than dropping them from the median entirely; a re-ingestion
-    // replaces the approximation with the real thing.
+    // `closed_at` is when it actually merged -- the window above selects on it
+    // too. Rows ingested before that column existed fall back to `updated_at`,
+    // which overstates the duration but is better than dropping them from the
+    // median entirely; a re-ingestion replaces the approximation with the real
+    // thing.
     const mergeHours = merged
       .map(pr => hoursBetween(pr.created_at, pr.closed_at ?? pr.updated_at))
       .filter((h): h is number => h !== undefined)

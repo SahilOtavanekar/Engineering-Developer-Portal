@@ -16,6 +16,14 @@ app:
             - from: /
               to: /fleet
 
+    # "View graph" opens on the graph, not on its filters (product owner,
+    # 2026-11-29). The page shows its filter panel unless told otherwise, and
+    # the Relations card's link passes no showFilters, so this default is what
+    # decides. The page's Filters button still opens them.
+    - page:catalog-graph:
+        config:
+          showFilters: false
+
     # Relation cards with no data source, disabled rather than left empty.
     #
     # Measured against the live catalog: `dependsOn`/`dependencyOf` is ZERO

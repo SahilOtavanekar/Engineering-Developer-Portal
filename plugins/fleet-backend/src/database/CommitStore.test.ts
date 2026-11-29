@@ -188,6 +188,69 @@ describe('CommitStore', () => {
     await expect(commits.count(repositoryId)).resolves.toBe(450);
   });
 
+  describe('reconcile', () => {
+    const storedHashes = async (id: number) =>
+      (
+        (await db
+          .client('commit')
+          .where({ repository_id: id })
+          .pluck('hash')) as string[]
+      ).sort();
+
+    it('adds missing commits and removes ones no longer on the branch', async () => {
+      await commits.insertMany(repositoryId, [
+        commit({ hash: 'a' }),
+        commit({ hash: 'b' }),
+        commit({ hash: 'c' }),
+      ]);
+
+      const result = await commits.reconcile(repositoryId, [
+        commit({ hash: 'b' }),
+        commit({ hash: 'c' }),
+        commit({ hash: 'd' }),
+      ]);
+
+      expect(result).toEqual({ inserted: 1, removed: 1 });
+      expect(await storedHashes(repositoryId)).toEqual(['b', 'c', 'd']);
+    });
+
+    it('touches only its own repository', async () => {
+      await repositories.syncWorkspace(
+        'demandai',
+        [repository(), repository('crm')],
+        NOW,
+      );
+      const other = await repositories.findByEntityRef('component:default/crm');
+      await commits.insertMany(repositoryId, [commit({ hash: 'a' })]);
+      await commits.insertMany(other!.id, [commit({ hash: 'z' })]);
+
+      await commits.reconcile(repositoryId, [commit({ hash: 'b' })]);
+
+      expect(await storedHashes(other!.id)).toEqual(['z']);
+    });
+
+    it('leaves the repository untouched when the write fails', async () => {
+      // A commit whose row cannot be built fails the write after the stale
+      // commit 'b' has already been deleted; only the transaction brings it
+      // back. Failed in code rather than by a database constraint: a test that
+      // expects a constraint violation flakes under the full suite here, with
+      // "Received function did not throw" (see CLAUDE.md), and this one did.
+      await commits.insertMany(repositoryId, [
+        commit({ hash: 'a' }),
+        commit({ hash: 'b' }),
+      ]);
+
+      await expect(
+        commits.reconcile(repositoryId, [
+          commit({ hash: 'a' }),
+          commit({ hash: 'c', parents: { length: 1 } as unknown as string[] }),
+        ]),
+      ).rejects.toThrow();
+
+      expect(await storedHashes(repositoryId)).toEqual(['a', 'b']);
+    });
+  });
+
   it('reports the newest commit timestamp', async () => {
     await commits.insertMany(repositoryId, [
       commit({ hash: 'old', committedAt: '2026-01-01T00:00:00.000Z' }),

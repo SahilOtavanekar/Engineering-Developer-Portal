@@ -13,11 +13,11 @@ export interface CommitIngestionServiceOptions {
   syncState: SyncStateStore;
   logger: LoggerService;
   /**
-   * How far back a first-time ingestion reaches, in days.
+   * Bounds every read to the last this-many days, in days.
    *
-   * Undefined means all of it, which is the default: measured across this
-   * estate, full history is ~18,700 commits in ~344 requests, and only on the
-   * first pass. Set a number to bound the backfill instead.
+   * Undefined means the whole branch, which is the default and the only mode
+   * that can remove a commit: see the class comment. Set a number to read only
+   * that window each pass; nothing is then ever removed.
    */
   windowDays?: number;
 }
@@ -25,6 +25,8 @@ export interface CommitIngestionServiceOptions {
 export interface CommitIngestionSummary {
   repositories: number;
   commitsWritten: number;
+  /** Stored commits found to be no longer on their branch, and removed. */
+  commitsRemoved: number;
   /** Repositories reaching back past any window, i.e. a full backfill. */
   backfilled: number;
   failures: number;
@@ -34,20 +36,28 @@ export interface CommitIngestionSummary {
 /**
  * Ingests commits for every live repository in a workspace.
  *
- * Incremental by construction: each repository already knows its newest commit,
- * so subsequent passes ask Bitbucket only for what came after it.
+ * **Every pass reads each repository's whole default branch** and reconciles
+ * the stored commits to it: what is missing is added, what is no longer on the
+ * branch is removed.
  *
- * The first pass reaches back through **all** history by default. That was
- * originally bounded to 90 days on the assumption that unbounded backfill would
- * eat the API quota, but measurement disproved it: the whole estate is roughly
- * 18,700 commits in 344 requests, paid once. Bounding it instead cost the
- * portal the ability to tell an abandoned service from a repository somebody
- * created and pushed to twice -- `chat-widget` has two commits in its entire
- * life, and looked identical to a mature project gone quiet.
+ * This replaced resuming from the newest stored commit's date, which was wrong
+ * in two ways that compounded quietly. Work merged later keeps its original
+ * date, so a read that stopped at the newest stored date never reached it:
+ * measured 2026-11-28, the live portal held 6 of Pratik Nimbalkar's 30 commits
+ * on `plugin_backend_flow_v2` and 275 of Shalvi Mishra's 310 on
+ * `demand-ai-website`, and later passes never went back. And nothing was ever
+ * removed, so `subscription-center-backend`, rewritten to a single commit on
+ * 2026-10-21, kept its five old ones. The cost is small: the estate holds about
+ * 6,100 commits on main, so a pass is ~155 requests where it was ~115.
+ *
+ * A commit is removed only on a **complete** read with at least one commit:
+ * a read cut short at the page limit, a failed one or an empty one could
+ * otherwise wipe a repository. Removal and insertion share one transaction
+ * ({@link CommitStore.reconcile}).
  *
  * Every metric windows explicitly at its own boundary
- * ({@link CommitStore.activitySince} and friends), so deeper history changes no
- * score. It is purely additive.
+ * ({@link CommitStore.activitySince} and friends), so full history changes a
+ * score only where it adds a commit inside that window or removes one.
  */
 export class CommitIngestionService {
   private readonly client: BitbucketClient;
@@ -84,6 +94,7 @@ export class CommitIngestionService {
         : new Date(now.getTime() - this.windowDays * 24 * 60 * 60 * 1000);
 
     let commitsWritten = 0;
+    let commitsRemoved = 0;
     let backfilled = 0;
     let failures = 0;
 
@@ -92,24 +103,55 @@ export class CommitIngestionService {
 
       for (const repository of live) {
         try {
-          // Resume from the newest commit already stored. With nothing stored
-          // this is a backfill, reaching as far as `windowDays` allows -- all
-          // the way, unless one was configured.
           const known = await this.commits.latestCommitAt(repository.id);
-          const since = known ?? windowStart;
           if (!known) backfilled++;
+          const branch = repository.default_branch ?? undefined;
 
-          const fetched = await this.client.listCommits(
-            workspace,
-            repository.slug,
-            { since, branch: repository.default_branch ?? undefined },
-          );
-
-          if (fetched.length > 0) {
+          let fetched;
+          if (windowStart) {
+            // Bounded: the window from its start, every pass -- never from
+            // the stored watermark, which is what skipped merged-in work.
+            fetched = await this.client.listCommits(
+              workspace,
+              repository.slug,
+              {
+                since: windowStart,
+                branch,
+              },
+            );
             commitsWritten += await this.commits.insertMany(
               repository.id,
               fetched,
             );
+          } else {
+            const history = await this.client.listBranchHistory(
+              workspace,
+              repository.slug,
+              { branch },
+            );
+            fetched = history.commits;
+            if (history.complete && fetched.length > 0) {
+              const result = await this.commits.reconcile(
+                repository.id,
+                fetched,
+              );
+              commitsWritten += result.inserted;
+              commitsRemoved += result.removed;
+            } else {
+              commitsWritten += await this.commits.insertMany(
+                repository.id,
+                fetched,
+              );
+              if (!history.complete) {
+                this.logger.warn(
+                  `Commit history for '${workspace}/${repository.slug}' ` +
+                    `stopped at the page limit; nothing was removed`,
+                );
+              }
+            }
+          }
+
+          if (fetched.length > 0) {
             await this.repositories.setLastCommitAt(
               repository.id,
               new Date(fetched[0].committedAt),
@@ -134,6 +176,7 @@ export class CommitIngestionService {
       const summary: CommitIngestionSummary = {
         repositories: live.length,
         commitsWritten,
+        commitsRemoved,
         backfilled,
         failures,
         requests: this.client.requestCount - startedRequests,
@@ -157,7 +200,8 @@ export class CommitIngestionService {
           ? `, ${summary.backfilled} backfilled from scratch`
           : '';
       this.logger.info(
-        `Commit sync for '${workspace}': ${summary.commitsWritten} new commits ` +
+        `Commit sync for '${workspace}': ${summary.commitsWritten} new commits, ` +
+          `${summary.commitsRemoved} removed as no longer on their branch, ` +
           `across ${summary.repositories} repositories${backfill} ` +
           `(${summary.failures} failed) using ${summary.requests} API request(s)`,
       );

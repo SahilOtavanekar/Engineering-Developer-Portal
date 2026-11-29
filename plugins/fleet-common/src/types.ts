@@ -165,11 +165,19 @@ export interface EngineerRepository {
  * a technical one.
  */
 export interface EngineerProductivity {
-  /** Stable slug from the identity register. */
+  /**
+   * Register slug, or `bitbucket-<account>` for someone the register does not
+   * list.
+   */
   key: string;
   name: string;
   /** Absent for someone who reviews but has never committed. */
   email?: string;
+  /**
+   * True when only Bitbucket's account id identifies them: the identity
+   * register does not list them, so their name is Bitbucket's.
+   */
+  unregistered: boolean;
   commits: number;
   /** Distinct repositories they committed to in the window. */
   activeRepositories: number;

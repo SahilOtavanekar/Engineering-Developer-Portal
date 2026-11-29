@@ -13,7 +13,8 @@ export type PeriodId =
   | 'this-month'
   | 'last-month'
   | 'this-quarter'
-  | 'last-quarter';
+  | 'last-quarter'
+  | 'all-time';
 
 export interface Period {
   id: PeriodId;
@@ -66,6 +67,9 @@ export function buildPeriods(now: Date): Period[] {
       since: lastQuarter,
       until: thisQuarter,
     },
+    // Last, so the 90 days stays first. Without it, older work has no way onto
+    // the page at all -- every other window ends within the last two quarters.
+    { id: 'all-time', label: 'All time', since: new Date(0) },
   ];
 }
 

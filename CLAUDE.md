@@ -27,8 +27,8 @@ Target is the organization's **real Bitbucket estate**, not a sandbox.
 | Scorecard       | **7 metrics — the requirement's own set.** All measurable, 100 of 100 |
 | Bands           | **4** — Excellent 90+, Healthy 75+, Needs Attention 60+, At Risk      |
 | Branches        | Divergence measured on its own 6h pass, **not scored**                |
-| Progress        | 1,180 tests, 62 suites, 4 e2e                                         |
-| Theme           | Custom, token-driven — `packages/app/src/modules/theme`               |
+| Progress        | 1,292 tests, 67 suites, 4 e2e                                         |
+| Theme           | Custom, token-driven; dark mode "Graphite" since 2026-11-29           |
 
 ### The scorecard, as it stands 2026-09-10
 
@@ -256,7 +256,8 @@ Other findings:
   people and leave 16 unowned; option B (register, then admin confirmed, then
   commits unconfirmed) changes nobody and flips 19 tags to confirmed. B was
   recommended; the user deferred the decision. The identity register names
-  Amey Sunil Khurdekar `AmeyK`, which no Bitbucket display name matches.
+  Amey Sunil Khurdekar `AmeyK`, which no Bitbucket display name matches
+  (renamed in the register 2026-11-28).
 
 ### Measured 2026-10-14
 
@@ -281,6 +282,39 @@ Other findings:
   20:53 IST** (read from score history), and the catalog's listing on its own
   clock (next 15:04 IST that day). Both move whenever a pass is triggered by
   hand or the pod restarts -- they were at :08 before 12 Oct.
+
+### Measured 2026-11-28
+
+- **Both portals were wrong against Bitbucket, in different places.**
+  Same 90-day window, checked repository by repository: Pratik Nimbalkar on
+  `plugin_backend_flow_v2` live 6 / Bitbucket 30; Shalvi Mishra on
+  `demand-ai-website` live 275, local 276, Bitbucket 310; Mohit Sharma on
+  `billing-sdk` local 3 / Bitbucket 7. Three defects, all fixed in the
+  2026-11-29 release branch (see the conventions below):
+  - **Skipped commits.** Ingestion resumed from the newest stored commit's
+    date, so work merged later with older dates -- feature branches,
+    stage-to-main promotions -- sat behind the cutoff for ever.
+  - **Deleted history kept.** `subscription-center-backend`/`-frontend` were
+    rewritten to one root commit on 2026-10-21; the portal kept 5 and 11.
+  - **Declined pull requests stuck "open".** Only MERGED and OPEN were read,
+    so a pull request seen open and declined later never changed. One on
+    live (Vivek, `oxp-backend`), four locally.
+- **After the fixes, the local portal equals Bitbucket exactly**: 78 of 78
+  person-repository commit counts and 20 of 20 person totals for
+  31 Aug - 28 Nov; open pull requests 13 -> 7, none closed on Bitbucket.
+- **A full refresh is expensive on the shared credential: 847 requests in
+  about four minutes** (commits 156, pull requests 237 including the one-time
+  declined backfill, repository detail 453). Bitbucket allows about 1,000 an
+  hour and the live portal uses the same account, so space manual refreshes
+  and any read-only sweep by an hour.
+- **Commits squashed away are not missing.** Mann Bhandari asked why his
+  total "did not add up": 37 of his commits exist only on branches, written
+  as `Mann140 <bhandarimann633@gmail.com>` and replaced on main by one squash
+  commit per pull request. By design they are not counted.
+- **The identity register listed Bitbucket Pipelines' bot as a person**
+  (25 commits in `oxp-backend`, shown as an engineer) and named Amey Sunil
+  Khurdekar `AmeyK`. Both fixed in the register: the bot is under
+  `notPeople`, the name is the human's.
 
 ### Deprecated endpoints -- CHANGE-2770
 
@@ -403,26 +437,38 @@ separated by hue as well as by value.
   `grounds` rather than given bespoke cases for the two foregrounds it happens
   to render today, which took the suite from 94 to 108.
 
-**Dark mode's header is lighter than its page where light mode's is darker, and
-that is the convention rather than an oversight.** Dark mode raises an elevated
-surface towards the light -- `surface[3]` and the `fg.muted` note are both
-already written against that fact -- and there is nowhere else to go: the
-sidebar takes the darkest ground and the page is already within a few units of
-black, so a header darker still would be indistinguishable from both. The
-sidebar remains the most separated element in either mode, which is the point of
-the ladder.
+**Dark mode is "Graphite" since 2026-11-29, and only its values changed.** The
+product owner found the previous dark mode unprofessional, compared three
+directions on a design canvas (Graphite, a blue-slate "Midnight" and a warm
+"Ink") and chose this one after seeing it in the running app. Neutral charcoal
+with no colour cast: page and header `#0e0f11`, sidebar `#0a0b0c`, cards
+`#141518`, hairline borders, cards cast no shadow, no background wash, a calmer
+emerald `#3cb58f`, desaturated status colours (coral, ochre, sage) and a
+neutral `accent.alt` where the graph's focused node was lavender. What it
+replaced mixed three casts -- a green-black page, navy cards and an indigo
+bloom -- and that clash, not any one colour, was the problem. **The light theme
+and every component are untouched**: the preview also showed status dots,
+plain-white scores, a slim band bar and neutral Catalog names, and the product
+owner declined all of those. The 108 contrast tests passed on the new values
+unchanged.
+
+**Dark mode's header is the same ground as its page**, separated by its hairline
+border. Until Graphite it was a step lighter than the page (where light mode's
+is darker), on the reasoning that dark mode raises elevated grounds towards the
+light. Graphite reads the title bar as part of the page; the sidebar remains the
+most separated element in either mode, which is the point of the ladder.
 
 **`surface` is not a monotonic scale, and reading it as one makes an element
-disappear.** `1` and `3` are raised grounds (white at 78% and 92% in light;
-`rgba(20,28,40,.72)` and `rgba(28,38,53,.94)` in dark) while `2` and `4` are
-recessed, `4` the deeper. So one step deeper than `2` is `4`, not `3`. Even that
-is not a safe way to nest something thin: stacking `2` then `4` moves the red
-channel about 15 in light but only about 4.5 on dark's near-black ground, so a
-4px bar track survives one mode and vanishes in the other. **A border token is
-the right choice for anything thin sitting on a filled surface** --
-`--bui-border-2` is navy at 11% in light and pale blue at 14% in dark, defined
-as contrast against whatever it sits on, so it darkens on a light ground and
-lightens on a dark one.
+disappear.** In light, `1` and `3` are raised grounds (white at 78% and 92%)
+while `2` and `4` are recessed, `4` the deeper -- so one step deeper than `2` is
+`4`, not `3`. **In dark, since Graphite, all four are opaque and `2` and `4`
+are a step lighter than `1`** (`#141518`, `#18191c`, `#1b1d21`, `#1c1e22`): a
+panel inside a card is set off by a lift rather than a well. Neither scale is a
+safe way to nest something thin: a few units of difference survives one mode
+and vanishes in the other. **A border token is the right choice for anything
+thin sitting on a filled surface** -- `--bui-border-2` is defined as contrast
+against whatever it sits on, so it darkens on a light ground and lightens on a
+dark one.
 
 ### The stock Bitbucket entity provider is not sufficient
 
@@ -474,7 +520,12 @@ override.
   connection-pool theory was wrong and the cause is still unknown. The DDL does
   contain `primary key (resource)`. The test now asserts that DDL instead, which
   is deterministic. If the behavioural form is ever reinstated, expect the
-  flake back.
+  flake back. **It came back 2026-11-28, in a new test**: `CommitStore`'s
+  reconcile rollback test forced a failed write with a NOT NULL violation and
+  flaked the same way in the full run. It now fails the write in code (a
+  malformed row) after the stale commit is deleted. **Any test that relies on
+  the database rejecting a constraint violation is suspect here** -- make the
+  failure happen in code instead.
 - **The unit suite runs on SQLite, so store SQL must be portable.**
   `startFleetTestDatabase` boots `startTestBackend` with no Postgres
   configured, which is why `ProductivityStore`'s `date_trunc` has never been
@@ -635,8 +686,10 @@ card rendered "undefined of 53".`yarn tsc` cannot catch this; only reading
   `CompositeOwnershipResolver`. Entra becomes a fourth at the front of the list.
 - **Commit history is ingested in full, not windowed.** Changed in step 26: the
   first pass reaches back through everything. **Actual measured cost: 3,654
-  commits in 115 requests** for the whole estate, paid once -- the incremental
-  watermark keeps every later pass at 95 requests. (My pre-build estimate of
+  commits in 115 requests** for the whole estate, paid once. (The incremental
+  watermark that kept later passes at 95 requests is gone since 2026-11-29:
+  every pass now reads the whole branch, ~156 requests -- see the next note.)
+  (My pre-build estimate of
   ~18,700 commits / ~344 requests was 5x too high: it extrapolated from a
   sample weighted towards the busiest repositories. The real mean is 38 commits
   per repository, not 197.) History reaches back to **2024-11-29** and reveals
@@ -649,11 +702,23 @@ card rendered "undefined of 53".`yarn tsc` cannot catch this; only reading
   the 95 moved**. Every metric windows explicitly through `activitySince` and
   friends, and `CommitStore.count` is used nowhere in production. `lifetime()`
   exposes the all-time facts separately.
-- **A backfill only reaches repositories with nothing stored.** `since = known
-?? windowStart`, so a repository already holding commits resumes from its
-  watermark and never acquires older history. Deepening the window therefore
-  needs `DELETE FROM commit` before the pass, or 47 of 95 keep only what they
-  had -- which is exactly what happened on the first attempt.
+- **Every pass reads each repository's whole default branch and reconciles the
+  stored commits to it** (`listBranchHistory` + `CommitStore.reconcile`), since
+  2026-11-29. The date watermark it replaced (`since = latestCommitAt`) stopped
+  at the first commit dated at or before the newest one stored, so anything
+  merged later with an older date was never read -- 208 commits across the
+  estate on the first local pass after the fix -- and nothing was ever removed.
+  **A commit is removed only on a complete read that returned at least one
+  commit**: `BranchHistory.complete` is false when the 50-page limit cut the
+  walk short **or a page after the first answered 404** (the branch moved
+  mid-read; only a first-page 404 means "empty"), and a failed or empty read
+  never reaches `reconcile`. Removal
+  and insertion share one transaction, removal first, because a scoring pass
+  can fire mid-write and its rows are permanent. Each guard has a test that
+  fails when the guard is removed. With `fleet.commitWindowDays` set (no
+  environment sets it) each pass re-reads that window from its start and
+  removes nothing. **The first refresh after a release heals a database**;
+  there is no repair script.
 - **Recency is two metrics, not one, and they must read different
   timestamps.** "Main branch is up to date" and "Active development" have the
   same 30/60/90 day boundaries, and measuring both from one timestamp would
@@ -1229,12 +1294,13 @@ connection`, which took `/api/catalog` down to 404 and left every page in the
   is populated on every merged PR sampled; `first_approval_at` comes from
   `participants.participated_on`, present on all 122 of 177 sampled PRs that
   carried an approval.
-  **The scoring windows still filter on it, and that is an open defect.**
-  `PullRequestStore.reviewSummary` and `sizeSummary` select merged pull
-  requests with `updated_at >= since`, so one merged 120 days ago but
-  commented on last week still counts toward code review and pull request
-  size for 90 more days. `closed_at` is stored and is the right field.
-  Found reading the code 2026-10-12; not fixed, not measured.
+  **The scoring windows filtered on it until 2026-11-29** (found 2026-10-12):
+  `reviewSummary` and `sizeSummary` selected merged pull requests with
+  `updated_at >= since`, so one merged 120 days ago but commented on last
+  week counted toward code review and pull request size again. They select on
+  `closed_at` now (`mergedSince`), falling back to `updated_at` only where
+  `closed_at` is null. On the 2026-11-28 local data the two rules selected
+  identical pull requests in every repository, so no score moved.
 - **A cancelled pipeline run is not a failed one.** `STOPPED` and `EXPIRED`
   runs are counted separately and excluded from the success-rate denominator.
   Until step 23 they were lumped into `failed` and scored as failures, which
@@ -1322,7 +1388,11 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   resolver did, so the window it _reported_ drifted from the window it
   _queried_ whenever the caller's `now` was not that instant. It passed for a
   day and broke when the date rolled over. `windowDays` is a parameter now, and
-  a test pins it.
+  a test pins it. **The router did too, and it cost seven tests**:
+  `router.test.ts` seeds fixtures dated around 2026-08-21, the router measured
+  its 90-day windows from the wall clock, and on 2026-11-19 the fixtures aged
+  out with no code change. `createRouter` takes an optional `now` (default the
+  wall clock) and the tests pass the fixtures' date.
 - **The classifier claims only what the evidence carries.** `spec.type` and
   `spec.lifecycle` were hardcoded `service` / `unknown` on all 95 repositories
   until step 22. Now derived: a front-end framework wins over Docker (most
@@ -1342,6 +1412,35 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   `CommitAuthorEntityProvider` emits a `User` per ownership candidate, tagged
   `derived-identity`; without one the Owner column renders a broken link, which
   reads as a defect rather than the gap it is.
+- **Owners and derived Users are named after a person's main address**, looked
+  up in the identity register (`mainAddress` in `identity/identityRegister.ts`),
+  since 2026-11-29. Prashant Chaudhari commits from `prashantchaudhari@` (1,701
+  commits) and `prashant.chaudhari@` (35). The repository-admin rule matches a
+  Bitbucket display name to a commit address through `AuthorIndex`, whose
+  first-writer-wins order comes from `distinctAuthors` sorted by newest commit
+  -- so it landed on whichever address committed last. On exp and leadwire that
+  was the alias, giving `user:default/prashantchaudhari`: a second owner with no
+  User behind it, listed beside the real one, and the leadwire page's "Entities
+  not found" warning. Both providers now take `identity` (and derived Users the
+  registered name); `module.ts` reads `fleet.identity.register` once. **Both
+  options are optional, so omitting one typechecks** -- the same trap as the
+  stale-branch exemptions; check both call sites.
+  **Commit shares in ownership are per person too** (`mergeByPerson`, same
+  day). All three resolvers take `identity` from `plugin.ts` and add a
+  person's addresses together before ranking or reporting: leadwire's card
+  read "1 of 1,293 commits (0%)" for the person who made 1,292 of them under
+  his alias. The commit-history resolver reads 50 addresses before merging
+  and keeping its top 3, so two addresses that each miss the top few can
+  together lead. **The admin resolver now counts commits for a sole admin
+  too**: it fetched them only to break a tie, so 12 sole admins read "0 of N"
+  and the catalog evidence said "no commits in the window" --
+  plugin_backend_flow_v2's "0 of 28" for the person who made all 28.
+  Measured on the local pass: 14 shares corrected (2 by merging addresses, 12
+  sole admins), **0 owners changed** out of 110 proposals. The card's
+  "Authors (90d)" and "Contributors (all time)" count people the same way
+  (`countPeople`, from `CommitStore.authorEmails`); `activity.authors` in
+  the scorer context is still per address, read only by the unregistered
+  contributors scorer.
 - **A proposal records whether it was confident, rather than letting readers
   re-derive it.** The thresholds are configurable, so anything re-deriving the
   decision disagrees with the pass that made it the moment they are tuned.
@@ -1909,6 +2008,21 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   shrink to zero against a control that wanted more width, which is what erased
   the labels in the first place. The text is `flex: 0 0 auto`; only the control
   flexes, and only it takes `min-width: 0`.
+- **Those filter-band rules blanked the catalog graph page, and nothing showed
+  it until 2026-11-29.** The graph page's filter column is also `lg={2}` (as
+  `xs={12} lg={2}`), so the band rules took its whole row; its graph is an
+  `xs` grid item -- grow from a **zero basis** -- and a zero-basis item fits on
+  any line, so it never wraps below a full-width sibling. The graph rendered
+  **0px wide** and "View graph" showed only filters. Every `lg-2` rule now
+  skips a column that is also `xs-12` (Material UI's own class names, stable in
+  a production build where the plugin's are shortened), so on a desktop the
+  graph's filters are Backstage's left column again. Below 1280px the page's
+  own layout does the same thing with `xs={12}` filters, so a narrow-screen rule
+  gives the graph a full basis and it wraps underneath. And `page:catalog-graph`
+  opens with `showFilters: false` in `app-config.yaml`: the Relations card's
+  link passes no `showFilters`, so that default decides, and the product owner
+  wants the graph first. A zero-basis grid item beside anything full-width is
+  the pattern to suspect whenever something renders at 0px.
 - **Reserved secondary-action gutters clip labels, twice now.** MUI reserves
   48px of right padding on any `ListItem` carrying a secondary action, sized for
   an icon button. In the catalog's 134px filter column, where the action is a
@@ -2210,11 +2324,73 @@ id = '<task>'` -- which is the scheduler's own next action, just sooner, and
   that genuinely had none. Same lesson as `merge_commit.hash`: the field is
   there if the selector asks.
 - **Commits and pull requests identify people differently, and the register
-  bridges them.** A commit carries an address and an unreliable name; a pull
-  request carries a display name and an account id but **no address**, because
-  `/2.0/users/{account_id}` is 403. So `ProductivityService` resolves commits by
-  address and pull requests by normalised name onto one person. Measured: **332
-  of 332 pull request authors matched**, and all 29 commit addresses resolve.
+  bridges them -- then the Bitbucket account id.** A commit carries an address
+  and an unreliable name; a pull request carries a display name and **no
+  address**, because `/2.0/users/{account_id}` is 403. Both carry the same
+  account id. `productivity/engineerDirectory.ts` resolves every row: register
+  first (by address for commits, by normalised name for pull requests), then
+  the account id, otherwise unattributed. Since 2026-11-29 **someone the
+  register does not list appears by themselves** under their Bitbucket display
+  name, keyed `bitbucket-<account>` -- no register edit, no release.
+  Measured: 17 of 19 commit addresses carry an account id on every commit, and
+  every pull request author and participant carries one.
+  An account is **linked** to a registered person through their registered
+  addresses or their registered name on a pull request, which keeps them one
+  row from a new laptop's address or under a different Bitbucket name. An
+  account linked to two different people identifies neither (logged), and
+  `@bots.bitbucket.org` addresses never get a row -- **nor does their account
+  on a pull request**, which carries no address: accounts seen on a bot or
+  `notPeople` address are excluded outright, not reported as unattributed
+  (`excludesAccount`; the review caught the pull-request side open). The register still names
+  people, merges addresses and excludes `notPeople`; a name in it wins over
+  Bitbucket's. The page marks nobody as unregistered (product owner's choice);
+  `EngineerProductivity.unregistered` exists in the response only.
+- **Productivity counts no merge commits** (decided 2026-11-29). The commit
+  total, the monthly trend and the last-commit date leave merges out, as the
+  repository list under each row and every other count on the portal already
+  did. Before, Brijesh Gupta read 796 above a list adding up to 662 -- the 134
+  between them all merges. It moved the local 90-day total 2,209 to 1,992,
+  mostly Shalvi Mishra (350 to 219) and Subham Jain (180 to 120), who merge
+  main into their branches often; squash-merged work is unaffected. "Repos"
+  is the number of repositories in that list, not the larger of a person's
+  addresses' counts (Mann Bhandari read 3 above a list of 4).
+- **Declined pull requests count as created and reviewed** (decided
+  2026-11-29): every state is ingested, and anything still stored open that
+  the incremental read did not return is re-read by id. Merged figures and
+  the merge-time average stay merged-only.
+- **Each repository's whole pull request history is read once** -- every
+  state, no start date -- in place of that pass's incremental read, so it
+  costs one request per repository (more only past 50 pull requests a page;
+  the read allows 50 pages, the client's default is 10). Tracked per
+  repository in `sync_state` as `pull-requests-history:<workspace>:<slug>`,
+  then `pull-requests-history:<workspace>` once every live repository is
+  done, so a failed repository repeats only its own read.
+  **Why (review finding #3, option (a), chosen 2026-11-29):** a first pass
+  used to reach back only `windowDays`, so a portal held no pull request
+  older than 90 days before its own first run while it held every commit.
+  Measured locally: merged pull requests began May 2026 against commits from
+  August 2025 -- 1,515 commits (24%) and 248 merge commits with no pull
+  request behind them; on live the gap was about eleven months. "All time"
+  set two years of commits beside a few months of pull requests.
+  It **replaced a declined-only read** that used `pull-requests-declined:`
+  keys; the new name is deliberate, so a database where that ran (the local
+  one) still reads the merged pull requests it skipped. No score moves:
+  review and size select by `closed_at` inside 90 days, and branch policy's
+  30-day window already had its pull requests.
+- **The size sweep measures only pull requests merged inside the scoring
+  window** (`fleet.scoring.windowDays`, default 90), since 2026-11-29. The
+  whole-history read stores several hundred old merged pull requests, about
+  500 locally, and measuring them would cost a request each for sizes nothing
+  scores or shows. Widen `PullRequestSizeService`'s `windowDays` if
+  per-engineer lines ever reach "All time".
+- **The page has an "All time" period** (since 2026-11-29), last in the row;
+  "Last 90 days" stays the default. Every other window ends within two
+  quarters, so older work -- Mann Bhandari's May and June repositories -- had
+  no way onto the page. Monthly chart labels carry the year.
+- **A dropped connection fails a repository.** `BitbucketCloudClient` retries
+  429 and 5xx but not `fetch failed` (no response at all), so one network blip
+  fails one repository for that pass: seen 2026-11-28 on `plugin_count`.
+  Pre-existing; not changed.
 - **`RegisteredEngineer.email` is optional, because reviewing is not
   committing.** `Saideep Narayan Avhad` reviews pull requests and has never
   committed, so there is no address to key them on -- found by the pass
@@ -2600,17 +2776,20 @@ docker exec -it backstage-postgres psql -U backstage -c "\l"
 
 ### Closed
 
-|     | Decision          | Outcome                                                                                                                              |
-| --- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Bitbucket flavour | **Cloud** (Pipelines is Cloud-only)                                                                                                  |
-| 4   | CI/CD system      | **Bitbucket Pipelines** — same API, same credentials, same quota                                                                     |
-| —   | Dev database      | Postgres 16 in Docker; managed Postgres for production                                                                               |
-| —   | Auth sequencing   | Entra ID deferred to the **end** of the build                                                                                        |
-| —   | Config placement  | Postgres in `app-config.yaml` with `${...}`; values in `app-config.local.yaml`                                                       |
-| 9   | §9 numbering gap  | **Not a requirement** — confirmed by the product owner; do not track it                                                              |
-| 2   | Score bands       | **Four, specified:** Excellent 90-100, Healthy 75-89, Needs Attention 60-74, At Risk <60                                             |
-| —   | Scorecard metrics | **The requirement's seven rules only**, at its weights. Contributors / pipeline / ownership unregistered 2026-09-09                  |
-| 11  | PR size statistic | **Median**, not the specification's mean — the mean scored release mechanics, not review burden. Set in `app-config.yaml` 2026-09-10 |
+|     | Decision            | Outcome                                                                                                                              |
+| --- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Bitbucket flavour   | **Cloud** (Pipelines is Cloud-only)                                                                                                  |
+| 4   | CI/CD system        | **Bitbucket Pipelines** — same API, same credentials, same quota                                                                     |
+| —   | Dev database        | Postgres 16 in Docker; managed Postgres for production                                                                               |
+| —   | Auth sequencing     | Entra ID deferred to the **end** of the build                                                                                        |
+| —   | Config placement    | Postgres in `app-config.yaml` with `${...}`; values in `app-config.local.yaml`                                                       |
+| 9   | §9 numbering gap    | **Not a requirement** — confirmed by the product owner; do not track it                                                              |
+| 2   | Score bands         | **Four, specified:** Excellent 90-100, Healthy 75-89, Needs Attention 60-74, At Risk <60                                             |
+| —   | Scorecard metrics   | **The requirement's seven rules only**, at its weights. Contributors / pipeline / ownership unregistered 2026-09-09                  |
+| 11  | PR size statistic   | **Median**, not the specification's mean — the mean scored release mechanics, not review burden. Set in `app-config.yaml` 2026-09-10 |
+| —   | Unregistered people | **Shown automatically**, identified by Bitbucket account; no "not in register" marker on the page (2026-11-29)                       |
+| —   | Merge commits       | **Not counted** on the Productivity page: total, trend and last-commit date all exclude them (2026-11-29)                            |
+| —   | Declined PRs        | **Count** as "PRs created" and "Reviewed"; merged figures stay merged-only (2026-11-29)                                              |
 
 ### Open
 

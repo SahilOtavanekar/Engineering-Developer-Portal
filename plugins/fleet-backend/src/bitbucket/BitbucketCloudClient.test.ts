@@ -253,13 +253,43 @@ describe('BitbucketCloudClient', () => {
       expect(calls[0].url).not.toContain('pagelen=100');
     });
 
-    it('asks for merged and open pull requests by default', async () => {
+    it('asks for every state by default', async () => {
+      // Declined and superseded too: a pull request seen open and declined
+      // later is otherwise never re-read, and stays "open" for ever.
       const { impl, calls } = stubFetch(jsonResponse({ values: [] }));
 
       await client(impl).listPullRequests('demandai', 'oxp-backend');
 
-      expect(calls[0].url).toContain('state=MERGED');
-      expect(calls[0].url).toContain('state=OPEN');
+      for (const state of ['MERGED', 'OPEN', 'DECLINED', 'SUPERSEDED']) {
+        expect(calls[0].url).toContain(`state=${state}`);
+      }
+    });
+
+    it('asks only for the given pull requests, whatever their state', async () => {
+      const { impl, calls } = stubFetch(
+        jsonResponse({
+          values: [
+            {
+              id: 38,
+              state: 'DECLINED',
+              created_on: '2026-09-28T00:00:00+00:00',
+              updated_on: '2026-09-28T01:00:00+00:00',
+              participants: [],
+            },
+          ],
+        }),
+      );
+
+      const prs = await client(impl).listPullRequests('demandai', 'crm', {
+        ids: [38, 41],
+        since: new Date('2026-11-01T00:00:00.000Z'),
+      });
+
+      // Updated long before the cutoff, and returned anyway.
+      expect(prs.map(p => p.id)).toEqual([38]);
+      expect(decodeURIComponent(calls[0].url)).toContain('id=38 OR id=41');
+      // Bitbucket ignores state parameters once `q` is present.
+      expect(calls[0].url).not.toContain('state=');
     });
 
     it('takes the first approval, not the last', async () => {
@@ -453,6 +483,84 @@ describe('BitbucketCloudClient', () => {
 
       expect(prs.map(p => p.id)).toEqual([2]);
       expect(calls).toHaveLength(1);
+    });
+  });
+
+  describe('listBranchHistory', () => {
+    const commitPayload = (hash: string) => ({
+      hash,
+      date: '2026-11-01T00:00:00+00:00',
+      author: { raw: 'Jo Bloggs <jo@x.co>' },
+      parents: [],
+    });
+
+    it('reads every page of a branch and reports the history complete', async () => {
+      const { impl, calls } = stubFetch(
+        jsonResponse({
+          values: [commitPayload('c2')],
+          next: `${API}/repositories/demandai/oxp-backend/commits/main?page=2`,
+        }),
+        jsonResponse({ values: [commitPayload('c1')] }),
+      );
+
+      const history = await client(impl).listBranchHistory(
+        'demandai',
+        'oxp-backend',
+        { branch: 'main' },
+      );
+
+      expect(history.commits.map(c => c.hash)).toEqual(['c2', 'c1']);
+      expect(history.complete).toBe(true);
+      expect(calls[0].url).toContain('/commits/main');
+    });
+
+    it('reports the history incomplete when it stops at the page limit', async () => {
+      const { impl, calls } = stubFetch(
+        jsonResponse({
+          values: [commitPayload('c2')],
+          next: `${API}/repositories/demandai/oxp-backend/commits/main?page=2`,
+        }),
+      );
+
+      const history = await client(impl).listBranchHistory(
+        'demandai',
+        'oxp-backend',
+        { maxPages: 1 },
+      );
+
+      expect(history.complete).toBe(false);
+      expect(calls).toHaveLength(1);
+    });
+
+    it('reports the history incomplete when a later page answers not found', async () => {
+      // The branch was renamed or deleted between two requests. Only a 404 on
+      // the first page means "nothing here"; after that the read is cut short,
+      // and reconciling against it would delete every commit not yet read.
+      const { impl } = stubFetch(
+        jsonResponse({
+          values: [commitPayload('c2')],
+          next: `${API}/repositories/demandai/oxp-backend/commits/main?page=2`,
+        }),
+        jsonResponse({ error: { message: 'not found' } }, 404),
+      );
+
+      const history = await client(impl).listBranchHistory(
+        'demandai',
+        'oxp-backend',
+      );
+
+      expect(history.commits.map(c => c.hash)).toEqual(['c2']);
+      expect(history.complete).toBe(false);
+    });
+
+    it('treats a missing branch as an empty, complete history', async () => {
+      const { impl } = stubFetch(
+        jsonResponse({ error: { message: 'not found' } }, 404),
+      );
+
+      await expect(
+        client(impl).listBranchHistory('demandai', 'oxp-backend'),
+      ).resolves.toEqual({ commits: [], complete: true });
     });
   });
 

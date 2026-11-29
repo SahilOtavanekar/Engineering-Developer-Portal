@@ -105,6 +105,36 @@ describe('PullRequestStore.reviewSummary', () => {
     expect(summary.medianMergeHours).toBe(20);
   });
 
+  it('windows merged pull requests by when they merged, not when they were last touched', async () => {
+    // `updated_at` moves on any later comment, so a pull request merged months
+    // ago and commented on today used to count in the 90-day scores again.
+    const old = pr({ openHours: 24 * 130 });
+    const recent = pr({ openHours: 24 * 12 });
+    await pullRequests.upsertMany(repositoryId, [
+      // merged ~120 days ago, commented on today
+      { ...old, closedAt: after(old, 24 * 10), updatedAt: NOW.toISOString() },
+      // merged ~10 days ago
+      { ...recent, closedAt: after(recent, 24 * 2) },
+    ]);
+
+    expect((await pullRequests.reviewSummary(repositoryId, SINCE)).merged).toBe(
+      1,
+    );
+    expect((await pullRequests.sizeSummary(repositoryId, SINCE)).pending).toBe(
+      1,
+    );
+  });
+
+  it('falls back to the last update for a merged pull request with no merge time', async () => {
+    // Rows stored before `closed_at` existed carry none.
+    const one = pr({ openHours: 24 * 5 });
+    await pullRequests.upsertMany(repositoryId, [one]);
+
+    expect((await pullRequests.reviewSummary(repositoryId, SINCE)).merged).toBe(
+      1,
+    );
+  });
+
   describe('sizeSummary', () => {
     /** Stores a diffstat directly, as the size pass would. */
     async function sized(
@@ -479,5 +509,17 @@ describe('PullRequestStore.reviewSummary', () => {
       medianMergeHours: undefined,
       medianReviewHours: undefined,
     });
+  });
+
+  it('lists the ids of pull requests stored open', async () => {
+    await pullRequests.upsertMany(repositoryId, [
+      pr({ id: 1, state: 'OPEN' }),
+      pr({ id: 2, state: 'MERGED' }),
+      pr({ id: 3, state: 'OPEN' }),
+    ]);
+
+    expect(
+      (await pullRequests.openPullRequestIds(repositoryId)).sort(),
+    ).toEqual([1, 3]);
   });
 });

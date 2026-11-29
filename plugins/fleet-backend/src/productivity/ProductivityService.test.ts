@@ -74,6 +74,10 @@ describe('ProductivityService', () => {
             lastCommitAt: new Date('2026-08-20T00:00:00.000Z'),
           },
         ],
+        authorRepositories: [
+          { email: 'makarand.prabhu@demandai.co', slug: 'crm', commits: 105 },
+          { email: 'makarand.r.prabhu@gmail.com', slug: 'crm', commits: 6 },
+        ],
       }),
     ).overview(window);
 
@@ -81,8 +85,8 @@ describe('ProductivityService', () => {
     expect(result.engineers[0]).toMatchObject({
       name: 'Makarand Prabhu',
       commits: 117,
-      // A max, not a sum: the same repository under two addresses is one
-      // repository, and adding them would overstate his reach.
+      // Distinct across addresses: the same repository under two addresses is
+      // one repository, and adding them would overstate his reach.
       activeRepositories: 1,
       lastCommitAt: '2026-08-20T00:00:00.000Z',
     });
@@ -356,6 +360,233 @@ describe('ProductivityService', () => {
 
     expect(result.engineers).toEqual([]);
     expect(result.unattributed.commits).toBe(0);
+  });
+
+  it('shows an unregistered engineer identified by their Bitbucket account', async () => {
+    // Jagadeeshk Garlapati, missing from the page on 2026-10-28 only because
+    // nobody had added him to the register.
+    const result = await service(
+      stubStore({
+        commits: [
+          {
+            email: 'jagadeeshk.garlapati@demandai.co',
+            accountId: 'acc-jg',
+            name: 'Jagadeeshk Garlapati',
+            commits: 12,
+            repositories: 2,
+            lastCommitAt: null,
+          },
+        ],
+        authored: [
+          {
+            name: 'Jagadeeshk Garlapati',
+            accountId: 'acc-jg',
+            created: 2,
+            merged: 2,
+            averageMergeHours: 0.2,
+          },
+        ],
+        participation: [
+          {
+            name: 'Jagadeeshk Garlapati',
+            accountId: 'acc-jg',
+            reviewed: 2,
+            approved: 2,
+          },
+        ],
+        mergedBy: [
+          { name: 'Jagadeeshk Garlapati', accountId: 'acc-jg', merged: 2 },
+        ],
+        authorRepositories: [
+          {
+            email: 'jagadeeshk.garlapati@demandai.co',
+            accountId: 'acc-jg',
+            slug: 'digital-platforms-qa-evidences',
+            commits: 5,
+          },
+          {
+            email: 'jagadeeshk.garlapati@demandai.co',
+            accountId: 'acc-jg',
+            slug: 'cxp-qa-automation',
+            commits: 4,
+          },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers).toHaveLength(1);
+    expect(result.engineers[0]).toMatchObject({
+      key: 'bitbucket-acc-jg',
+      name: 'Jagadeeshk Garlapati',
+      email: 'jagadeeshk.garlapati@demandai.co',
+      unregistered: true,
+      commits: 12,
+      activeRepositories: 2,
+      pullRequestsCreated: 2,
+      pullRequestsReviewed: 2,
+      pullRequestsApproved: 2,
+      pullRequestsMerged: 2,
+    });
+    expect(result.unattributed).toEqual({
+      commitAddresses: [],
+      pullRequestNames: [],
+      commits: 0,
+    });
+  });
+
+  it('shows someone known only from a pull request', async () => {
+    const result = await service(
+      stubStore({
+        authored: [
+          {
+            name: 'Paras Jain',
+            accountId: 'acc-pj',
+            created: 1,
+            merged: 1,
+            averageMergeHours: 2,
+          },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers[0]).toMatchObject({
+      name: 'Paras Jain',
+      commits: 0,
+      pullRequestsCreated: 1,
+      unregistered: true,
+    });
+    expect(result.engineers[0].email).toBeUndefined();
+  });
+
+  it('marks people the register lists as registered', async () => {
+    const result = await service(
+      stubStore({
+        commits: [
+          {
+            email: 'brijesh.gupta@demandai.co',
+            accountId: 'acc-bg',
+            name: 'Brijesh Gupta',
+            commits: 4,
+            repositories: 1,
+            lastCommitAt: null,
+          },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers[0]).toMatchObject({
+      key: 'brijesh-gupta',
+      unregistered: false,
+    });
+  });
+
+  it('weights the average merge time by merged pull requests', async () => {
+    // One person arriving under two display names on the same account.
+    const result = await service(
+      stubStore({
+        commits: [
+          {
+            email: 'brijesh.gupta@demandai.co',
+            accountId: 'acc-bg',
+            name: 'Brijesh Gupta',
+            commits: 1,
+            repositories: 1,
+            lastCommitAt: null,
+          },
+        ],
+        authored: [
+          {
+            name: 'Brijesh Gupta',
+            accountId: 'acc-bg',
+            created: 3,
+            merged: 3,
+            averageMergeHours: 1,
+          },
+          {
+            name: 'B Gupta',
+            accountId: 'acc-bg',
+            created: 1,
+            merged: 1,
+            averageMergeHours: 5,
+          },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers[0]).toMatchObject({
+      pullRequestsCreated: 4,
+      averageMergeHours: 2,
+    });
+  });
+
+  it('leaves a bot pull request out of the figures and off the unattributed line', async () => {
+    // Bitbucket Pipelines' account merging pull requests: not a person, and
+    // nothing anyone could fix by editing the register.
+    const result = await service(
+      stubStore({
+        commits: [
+          {
+            email: '7gxtj5eq@bots.bitbucket.org',
+            accountId: 'acc-bot',
+            name: 'Bitbucket Pipeline',
+            commits: 3,
+            repositories: 1,
+            lastCommitAt: null,
+          },
+        ],
+        mergedBy: [
+          { name: 'Bitbucket Pipeline', accountId: 'acc-bot', merged: 4 },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers).toEqual([]);
+    expect(result.unattributed.pullRequestNames).toEqual([]);
+  });
+
+  it("counts repositories across all of a person's addresses", async () => {
+    // Mann Bhandari, all time, measured 2026-11-28: the page said Repos 3 beside
+    // a list naming 4, because it took the larger of his two addresses' counts.
+    const result = await service(
+      stubStore({
+        commits: [
+          {
+            email: 'makarand.prabhu@demandai.co',
+            accountId: null,
+            name: null,
+            commits: 21,
+            repositories: 3,
+            lastCommitAt: null,
+          },
+          {
+            email: 'makarand.r.prabhu@gmail.com',
+            accountId: null,
+            name: null,
+            commits: 6,
+            repositories: 2,
+            lastCommitAt: null,
+          },
+        ],
+        authorRepositories: [
+          { email: 'makarand.prabhu@demandai.co', slug: 'crm', commits: 19 },
+          {
+            email: 'makarand.prabhu@demandai.co',
+            slug: 'dxp-enrichment-process',
+            commits: 1,
+          },
+          { email: 'makarand.prabhu@demandai.co', slug: 'dai-mcp', commits: 1 },
+          {
+            email: 'makarand.r.prabhu@gmail.com',
+            slug: 'dxp-enrichment-process',
+            commits: 3,
+          },
+          { email: 'makarand.r.prabhu@gmail.com', slug: 'oxp-mcp', commits: 3 },
+        ],
+      }),
+    ).overview(window);
+
+    expect(result.engineers[0].activeRepositories).toBe(4);
+    expect(result.engineers[0].repositories).toHaveLength(4);
   });
 });
 

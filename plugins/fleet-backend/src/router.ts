@@ -27,6 +27,7 @@ import type {
 import { deriveProblems } from '@internal/backstage-plugin-fleet-common';
 import type { ProductivityService } from './productivity/ProductivityService';
 import {
+  countPeople,
   EMPTY_IDENTITY_REGISTER,
   isNotAPerson,
   resolveEngineer,
@@ -75,6 +76,13 @@ export interface RouterOptions {
    * than failing -- the register is optional configuration.
    */
   identity?: IdentityRegister;
+  /**
+   * The current instant, which every window is measured back from. Defaults
+   * to the wall clock. Tests pass a fixed one: fixtures dated to a single day
+   * silently age out of a 90-day window measured from the real date, which is
+   * how seven router tests began failing on 2026-11-19 with no code change.
+   */
+  now?: () => Date;
 }
 
 const DEFAULT_WINDOW_DAYS = 90;
@@ -238,6 +246,7 @@ export async function createRouter(
     productivity,
     productivityWindowDays = DEFAULT_WINDOW_DAYS,
     identity = EMPTY_IDENTITY_REGISTER,
+    now = () => new Date(),
   } = options;
 
   const router = Router();
@@ -267,12 +276,12 @@ export async function createRouter(
     const records = await repositories.listLive(workspace);
     const ids = records.map(r => r.id);
     const disciplineSince = new Date(
-      Date.now() - disciplineWindowDays * 24 * 60 * 60 * 1000,
+      now().getTime() - disciplineWindowDays * 24 * 60 * 60 * 1000,
     );
     // Contributors use the activity window, not the discipline one, so the
     // names match the "Authors (90d)" figure everywhere else in the portal.
     const overviewActivitySince = new Date(
-      Date.now() - activityWindowDays * 24 * 60 * 60 * 1000,
+      now().getTime() - activityWindowDays * 24 * 60 * 60 * 1000,
     );
     const [
       latest,
@@ -427,7 +436,7 @@ export async function createRouter(
     };
 
     const overview: FleetOverview = {
-      generatedAt: new Date().toISOString(),
+      generatedAt: now().toISOString(),
       nominalWeight,
       counts,
       repositories: summaries,
@@ -486,7 +495,7 @@ export async function createRouter(
 
     const since =
       parseDate(req.query.since) ??
-      new Date(Date.now() - productivityWindowDays * 24 * 60 * 60 * 1000);
+      new Date(now().getTime() - productivityWindowDays * 24 * 60 * 60 * 1000);
     const until = parseDate(req.query.until);
     const repositorySlug =
       typeof req.query.repository === 'string' && req.query.repository
@@ -527,17 +536,27 @@ export async function createRouter(
       }
 
       const since = new Date(
-        Date.now() - activityWindowDays * 24 * 60 * 60 * 1000,
+        now().getTime() - activityWindowDays * 24 * 60 * 60 * 1000,
       );
-      const [activity, lifetime, firstCommit, contributions] =
-        await Promise.all([
-          commits.activitySince(record.id, since),
-          commits.lifetime(record.id),
-          commits.firstCommit(record.id),
-          // Reuses the grouped author query the ownership resolvers use, so
-          // the names here cannot disagree with the ownership candidates.
-          commits.topAuthorsSince(record.id, since, CONTRIBUTOR_LIMIT),
-        ]);
+      const [
+        activity,
+        lifetime,
+        firstCommit,
+        contributions,
+        recentAuthorEmails,
+        lifetimeAuthorEmails,
+      ] = await Promise.all([
+        commits.activitySince(record.id, since),
+        commits.lifetime(record.id),
+        commits.firstCommit(record.id),
+        // Reuses the grouped author query the ownership resolvers use, so
+        // the names here cannot disagree with the ownership candidates.
+        commits.topAuthorsSince(record.id, since, CONTRIBUTOR_LIMIT),
+        // The card's two author counts, as people: one person committing
+        // under two addresses read as two authors (leadwire, exp).
+        commits.authorEmails(record.id, since),
+        commits.authorEmails(record.id),
+      ]);
       const [
         latestScore,
         scoreHistory,
@@ -646,7 +665,7 @@ export async function createRouter(
         activity: {
           windowDays: activityWindowDays,
           commits: activity.commits,
-          authors: activity.authors,
+          authors: countPeople(identity, recentAuthorEmails),
         },
         branches: {
           // Named explicitly rather than spread. `BranchSummary` is the
@@ -674,7 +693,7 @@ export async function createRouter(
         contributors,
         lifetime: {
           commits: lifetime.commits,
-          authors: lifetime.authors,
+          authors: countPeople(identity, lifetimeAuthorEmails),
           firstCommitAt: iso(lifetime.firstCommitAt ?? null),
           lastCommitAt: iso(lifetime.lastCommitAt ?? null),
         },

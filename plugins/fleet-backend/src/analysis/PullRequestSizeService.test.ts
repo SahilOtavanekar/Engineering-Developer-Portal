@@ -50,7 +50,9 @@ describe('PullRequestSizeService', () => {
   let syncState: SyncStateStore;
   let client: FakeBitbucketClient;
 
-  const build = (options: { requestBudget?: number } = {}) =>
+  const build = (
+    options: { requestBudget?: number; windowDays?: number } = {},
+  ) =>
     new PullRequestSizeService({
       client,
       pullRequests,
@@ -186,6 +188,29 @@ describe('PullRequestSizeService', () => {
 
     expect(summary.measured).toBe(0);
     expect(client.requestsFor('listPullRequestDiffstat')).toBe(0);
+  });
+
+  it('leaves a pull request merged before the scoring window unmeasured', async () => {
+    // Pull request size scores the last 90 days only, so measuring the whole
+    // history would spend a request each on figures nothing shows.
+    const yearAgo = '2025-09-09T12:00:00.000Z';
+    await seed('alpha', [pr({ closedAt: yearAgo, updatedAt: yearAgo }), pr()]);
+
+    const summary = await build().measure('demandai', NOW);
+
+    expect(summary).toMatchObject({ measured: 1, remaining: 0 });
+    expect(client.requestsFor('listPullRequestDiffstat')).toBe(1);
+  });
+
+  it('follows the configured window', async () => {
+    const sixtyDaysAgo = '2026-07-11T12:00:00.000Z';
+    await seed('alpha', [
+      pr({ closedAt: sixtyDaysAgo, updatedAt: sixtyDaysAgo }),
+    ]);
+
+    const summary = await build({ windowDays: 30 }).measure('demandai', NOW);
+
+    expect(summary).toMatchObject({ measured: 0, remaining: 0 });
   });
 
   it('carries on when one pull request cannot be measured', async () => {

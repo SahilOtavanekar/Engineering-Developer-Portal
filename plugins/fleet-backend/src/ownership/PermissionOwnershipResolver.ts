@@ -2,6 +2,12 @@ import type { BitbucketClient } from '../bitbucket/types';
 import type { CommitStore } from '../database/CommitStore';
 import type { RepositoryStore } from '../database/RepositoryStore';
 import { AuthorIndex } from './identity';
+import {
+  mainAddress,
+  mergeByPerson,
+  normaliseAddress,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import type {
   OwnershipCandidate,
   OwnershipProposal,
@@ -12,6 +18,11 @@ export interface PermissionOwnershipResolverOptions {
   client: BitbucketClient;
   commits: CommitStore;
   repositories: RepositoryStore;
+  /**
+   * Matches an admin to a person's main address and breaks ties on their
+   * commits across all their addresses. Absent means per address.
+   */
+  identity?: IdentityRegister;
 }
 
 const ADMIN = 'admin';
@@ -43,12 +54,14 @@ export class PermissionOwnershipResolver implements OwnershipResolver {
   private readonly client: BitbucketClient;
   private readonly commits: CommitStore;
   private readonly repositories: RepositoryStore;
+  private readonly identity?: IdentityRegister;
   private authors = new AuthorIndex();
 
   constructor(options: PermissionOwnershipResolverOptions) {
     this.client = options.client;
     this.commits = options.commits;
     this.repositories = options.repositories;
+    this.identity = options.identity;
   }
 
   /**
@@ -59,8 +72,15 @@ export class PermissionOwnershipResolver implements OwnershipResolver {
    * what that costs.
    */
   async prepare(workspace: string): Promise<void> {
+    // Every address indexed under its person's main address. The index is
+    // first-writer-wins in newest-commit order, so a plain name match lands
+    // on whichever of a person's addresses committed last -- on exp and
+    // leadwire that was Prashant Chaudhari's alias.
     this.authors = new AuthorIndex(
-      await this.commits.distinctAuthors(workspace),
+      (await this.commits.distinctAuthors(workspace)).map(author => ({
+        ...author,
+        email: mainAddress(this.identity, author.email),
+      })),
     );
   }
 
@@ -91,14 +111,21 @@ export class PermissionOwnershipResolver implements OwnershipResolver {
       return { candidates: [], windowCommits, windowDays };
     }
 
-    // Commit counts are only needed to break a tie between admins, so they are
-    // fetched only when there is a tie to break.
-    const contributions =
-      admins.length > 1
-        ? await this.commits.topAuthorsSince(repositoryId, since, 50)
-        : [];
+    // Counted for every admin, a sole one included: the count breaks a tie
+    // between admins, and it is also the share the catalog and the repository
+    // card show beside the owner. Until 2026-11-29 it was fetched only for a
+    // tie, so 12 sole admins read "0 of N commits" -- plugin_backend_flow_v2's
+    // "0 of 28" for the person who made all 28. Per person, so an admin's
+    // commits under two addresses count together.
+    const contributions = mergeByPerson(
+      this.identity,
+      await this.commits.topAuthorsSince(repositoryId, since, 50),
+    );
     const commitsByEmail = new Map(
-      contributions.map(entry => [entry.email, entry.commits]),
+      contributions.map(entry => [
+        normaliseAddress(entry.email),
+        entry.commits,
+      ]),
     );
 
     const candidates: OwnershipCandidate[] = admins.map(admin => {
@@ -107,7 +134,7 @@ export class PermissionOwnershipResolver implements OwnershipResolver {
         name: admin.displayName,
         email,
         accountId: admin.accountId,
-        commits: (email && commitsByEmail.get(email)) || 0,
+        commits: (email && commitsByEmail.get(normaliseAddress(email))) || 0,
       };
     });
 

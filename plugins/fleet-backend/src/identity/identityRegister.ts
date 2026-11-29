@@ -153,6 +153,82 @@ export function resolveEngineer(
   return register.byAddress.get(normaliseAddress(email));
 }
 
+/**
+ * The address a person is known by: their registered main address when the
+ * register lists this one as theirs, otherwise the address unchanged.
+ *
+ * Anything that names a person after an address -- a catalog owner, a derived
+ * User -- must ask this first. Prashant Chaudhari commits from two addresses,
+ * and until 2026-11-29 the owner of exp and leadwire was built from the alias:
+ * a second owner with no User behind it, listed beside the real one.
+ */
+export function mainAddress(
+  register: IdentityRegister | undefined,
+  email: string,
+): string {
+  const person = register ? resolveEngineer(register, email) : undefined;
+  return person?.email ?? email;
+}
+
+/**
+ * How many people a set of commit addresses belongs to -- one per registered
+ * person however many addresses they used, one per address otherwise.
+ */
+export function countPeople(
+  register: IdentityRegister | undefined,
+  emails: string[],
+): number {
+  return new Set(
+    emails.map(email => normaliseAddress(mainAddress(register, email))),
+  ).size;
+}
+
+/** One author's commits, as `CommitStore.topAuthorsSince` reports them. */
+export interface Contribution {
+  email?: string;
+  name?: string;
+  accountId?: string;
+  commits: number;
+}
+
+/**
+ * Commit counts per person rather than per address, busiest first.
+ *
+ * A registered person's addresses are added together under their main address
+ * and registered name. Measured 2026-11-29: Prashant Chaudhari made 1,292 of
+ * leadwire's 1,293 commits under one address and the ownership evidence read
+ * "1 of 1,293" for the other. Ties are broken on the address, as the query
+ * that produced the counts does.
+ */
+export function mergeByPerson(
+  register: IdentityRegister | undefined,
+  contributions: Contribution[],
+): Contribution[] {
+  const merged = new Map<string, Contribution>();
+  for (const contribution of contributions) {
+    const person = register
+      ? resolveEngineer(register, contribution.email)
+      : undefined;
+    const email = person?.email ?? contribution.email;
+    const key = normaliseAddress(email);
+    const existing = merged.get(key);
+    if (existing) {
+      existing.commits += contribution.commits;
+      continue;
+    }
+    merged.set(key, {
+      email,
+      name: person?.name ?? contribution.name,
+      accountId: contribution.accountId,
+      commits: contribution.commits,
+    });
+  }
+  return [...merged.values()].sort(
+    (a, b) =>
+      b.commits - a.commits || (a.email ?? '').localeCompare(b.email ?? ''),
+  );
+}
+
 /** Whether the register says this address belongs to nobody. */
 export function isNotAPerson(
   register: IdentityRegister,

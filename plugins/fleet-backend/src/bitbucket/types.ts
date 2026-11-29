@@ -195,8 +195,18 @@ export interface BitbucketRepositoryPermission {
 export interface ListPullRequestsOptions {
   /** Stop paging once PRs updated before this are reached. */
   since?: Date;
-  /** Bitbucket PR states. Defaults to MERGED and OPEN. */
+  /**
+   * Bitbucket PR states. Defaults to every state -- MERGED, OPEN, DECLINED
+   * and SUPERSEDED -- so a pull request declined after it was first seen open
+   * is re-read rather than left "open" for ever.
+   */
   states?: string[];
+  /**
+   * Only these pull requests, whatever their state. `states` and `since` are
+   * ignored: this is how a pull request still stored open is re-checked after
+   * the incremental read has moved past it.
+   */
+  ids?: number[];
   maxPages?: number;
 }
 
@@ -232,6 +242,18 @@ export interface ListCommitsOptions {
   maxPages?: number;
 }
 
+/** A branch's whole history, and whether the read actually reached its end. */
+export interface BranchHistory {
+  /** Newest first. */
+  commits: BitbucketCommit[];
+  /**
+   * False when the read stopped at the page limit with history remaining.
+   * Only a complete history may be used to decide that a stored commit is
+   * gone from the branch.
+   */
+  complete: boolean;
+}
+
 /**
  * Everything the portal needs from Bitbucket.
  *
@@ -259,6 +281,18 @@ export interface BitbucketClient {
     slug: string,
     options?: ListCommitsOptions,
   ): Promise<BitbucketCommit[]>;
+
+  /**
+   * Every commit on a branch, newest first, with no date cutoff.
+   *
+   * A missing branch or an empty repository is an empty, complete history --
+   * Bitbucket reports both as a 404.
+   */
+  listBranchHistory(
+    workspace: string,
+    slug: string,
+    options?: { branch?: string; maxPages?: number },
+  ): Promise<BranchHistory>;
 
   /** Every branch in the repository, with its most recent commit. */
   listBranches(workspace: string, slug: string): Promise<BitbucketBranch[]>;

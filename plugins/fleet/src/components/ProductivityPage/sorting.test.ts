@@ -15,6 +15,7 @@ function engineer(
     key: name.toLowerCase().replace(/\W+/g, '-'),
     name,
     email: `${name.toLowerCase().replace(/\W+/g, '.')}@demandai.co`,
+    unregistered: false,
     commits: 0,
     activeRepositories: 0,
     pullRequestsCreated: 0,

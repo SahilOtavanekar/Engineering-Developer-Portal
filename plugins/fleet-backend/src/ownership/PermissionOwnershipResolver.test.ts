@@ -4,8 +4,13 @@ import type {
   BitbucketRepository,
   BitbucketRepositoryPermission,
 } from '../bitbucket/types';
+import { ConfigReader } from '@backstage/config';
 import { CommitStore } from '../database/CommitStore';
 import { RepositoryStore } from '../database/RepositoryStore';
+import {
+  readIdentityRegister,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import {
   startFleetTestDatabase,
   type FleetTestDatabase,
@@ -64,6 +69,7 @@ describe('PermissionOwnershipResolver', () => {
   async function build(
     permissions: BitbucketRepositoryPermission[],
     slug = 'oxp-backend',
+    identity?: IdentityRegister,
   ) {
     const client = new FakeBitbucketClient([repository(slug)]).withPermissions(
       'demandai',
@@ -74,6 +80,7 @@ describe('PermissionOwnershipResolver', () => {
       client,
       commits,
       repositories,
+      identity,
     });
     await resolver.prepare('demandai');
     return { resolver, client };
@@ -99,6 +106,77 @@ describe('PermissionOwnershipResolver', () => {
     repositoryId = stored!.id;
   });
 
+  it("breaks a tie between admins on a person's commits across all their addresses", async () => {
+    // Prashant's newest commit is from his main address, so that is the one
+    // his name matches -- and it holds 1 commit to Alan's 3. His other 4 are
+    // under his alias. Counted per address Alan wins; per person, Prashant.
+    const identity = readIdentityRegister(
+      new ConfigReader({
+        people: {
+          'prashant-chaudhari': {
+            name: 'Prashant Chaudhari',
+            email: 'prashant.chaudhari@demandai.co',
+            aliases: ['prashantchaudhari@demandai.co'],
+          },
+        },
+      }),
+    );
+    await commits.insertMany(repositoryId, [
+      ...commitsBy('Prashant Chaudhari', 'prashant.chaudhari@demandai.co', 1),
+      ...commitsBy('Prashant Chaudhari', 'prashantchaudhari@demandai.co', 4, 5),
+      ...commitsBy('Alan Turing', 'alan@demandai.co', 3, 10),
+    ]);
+    const { resolver } = await build(
+      [
+        permission('Prashant Chaudhari', 'admin'),
+        permission('Alan Turing', 'admin'),
+      ],
+      'oxp-backend',
+      identity,
+    );
+
+    const proposal = await resolver.resolve(repositoryId, SINCE, WINDOW_DAYS);
+
+    expect(proposal.proposed).toMatchObject({
+      name: 'Prashant Chaudhari',
+      email: 'prashant.chaudhari@demandai.co',
+      commits: 5,
+    });
+  });
+
+  it("matches an admin to the person's main address, whichever address committed last", async () => {
+    // The alias committed last, so a plain name match lands on it.
+    const identity = readIdentityRegister(
+      new ConfigReader({
+        people: {
+          'prashant-chaudhari': {
+            name: 'Prashant Chaudhari',
+            email: 'prashant.chaudhari@demandai.co',
+            aliases: ['prashantchaudhari@demandai.co'],
+          },
+        },
+      }),
+    );
+    await commits.insertMany(repositoryId, [
+      ...commitsBy('Prashant Chaudhari', 'prashantchaudhari@demandai.co', 2),
+      ...commitsBy(
+        'Prashant Chaudhari',
+        'prashant.chaudhari@demandai.co',
+        1,
+        5,
+      ),
+    ]);
+    const { resolver } = await build(
+      [permission('Prashant Chaudhari', 'admin')],
+      'oxp-backend',
+      identity,
+    );
+
+    const proposal = await resolver.resolve(repositoryId, SINCE, WINDOW_DAYS);
+
+    expect(proposal.proposed?.email).toBe('prashant.chaudhari@demandai.co');
+  });
+
   it('names its source so a permission is never mistaken for an inference', async () => {
     const { resolver } = await build([]);
 
@@ -122,6 +200,21 @@ describe('PermissionOwnershipResolver', () => {
       email: 'sreenivas.dasam@demandai.co',
     });
     expect(proposal.candidates).toHaveLength(1);
+  });
+
+  it("reports a sole admin's commits, not zero", async () => {
+    // Counts used to be fetched only to break a tie between admins, so a sole
+    // admin read "0 of 28 commits" (plugin_backend_flow_v2) and the catalog
+    // said "no commits in the window" for the person who made all of them.
+    await commits.insertMany(
+      repositoryId,
+      commitsBy('Sreenivas Dasam', 'sreenivas.dasam@demandai.co', 4),
+    );
+    const { resolver } = await build([permission('Sreenivas Dasam', 'admin')]);
+
+    const proposal = await resolver.resolve(repositoryId, SINCE, WINDOW_DAYS);
+
+    expect(proposal.proposed?.commits).toBe(4);
   });
 
   it('proposes a sole admin who has not committed at all', async () => {

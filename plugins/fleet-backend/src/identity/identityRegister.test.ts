@@ -1,7 +1,9 @@
 import { ConfigReader } from '@backstage/config';
 import { mockServices } from '@backstage/backend-test-utils';
 import {
+  countPeople,
   isNotAPerson,
+  mainAddress,
   normaliseAddress,
   readIdentityRegister,
   resolveEngineer,
@@ -210,5 +212,47 @@ describe('unregisteredAddresses', () => {
     ]);
 
     expect(unknown).toEqual(['new.joiner@demandai.co']);
+  });
+});
+
+describe('mainAddress', () => {
+  it("gives a registered person's main address for any of their aliases", () => {
+    expect(mainAddress(register(), 'makarand.r.prabhu@gmail.com')).toBe(
+      'makarand.prabhu@demandai.co',
+    );
+  });
+
+  it('matches an alias however it was typed', () => {
+    expect(mainAddress(register(), 'Makarand.R.Prabhu@Gmail.com')).toBe(
+      'makarand.prabhu@demandai.co',
+    );
+  });
+
+  it('leaves an address nobody registered as it was', () => {
+    expect(mainAddress(register(), 'new.joiner@demandai.co')).toBe(
+      'new.joiner@demandai.co',
+    );
+  });
+
+  it('leaves the address alone when there is no register', () => {
+    expect(mainAddress(undefined, 'makarand.r.prabhu@gmail.com')).toBe(
+      'makarand.r.prabhu@gmail.com',
+    );
+  });
+});
+
+describe('countPeople', () => {
+  const addresses = [
+    'makarand.prabhu@demandai.co',
+    'makarand.r.prabhu@gmail.com',
+    'brijesh.gupta@demandai.co',
+  ];
+
+  it('counts a person with two addresses once', () => {
+    expect(countPeople(register(), addresses)).toBe(2);
+  });
+
+  it('counts addresses when there is no register', () => {
+    expect(countPeople(undefined, addresses)).toBe(3);
   });
 });

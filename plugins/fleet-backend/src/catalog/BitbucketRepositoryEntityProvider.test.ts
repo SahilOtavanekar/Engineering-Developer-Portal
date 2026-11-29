@@ -21,6 +21,10 @@ import {
   type ProposedOwnerSource,
 } from './BitbucketRepositoryEntityProvider';
 import { OWNERSHIP_SOURCE_REGISTER } from '../ownership/types';
+import {
+  readIdentityRegister,
+  type IdentityRegister,
+} from '../identity/identityRegister';
 import { toEntityName } from './entityName';
 import { stubBitbucketClient } from '../__testUtils__/bitbucket';
 
@@ -84,6 +88,7 @@ function harness(
   repositories: BitbucketRepository[],
   owners?: ProposedOwnerSource,
   classifications?: ClassificationSource,
+  identity?: IdentityRegister,
 ) {
   const mutations: EntityProviderMutation[] = [];
   const connection: EntityProviderConnection = {
@@ -98,6 +103,7 @@ function harness(
     client: new FakeBitbucketClient(repositories),
     owners,
     classifications,
+    identity,
     logger: mockServices.logger.mock(),
     taskRunner: {
       run: async task => {
@@ -468,6 +474,40 @@ describe('proposed owners on the entity', () => {
     });
 
     expect(entity.spec.owner).toBe('user:default/brijesh.gupta');
+  });
+
+  it("owns the component with the person's main address when the proposal names an alias", async () => {
+    // Prashant Chaudhari commits from two addresses. The repository-admin rule
+    // matched his name to the alias, so exp and leadwire named an owner with
+    // no User behind it and the Owner filter listed him twice.
+    const identity = readIdentityRegister(
+      new ConfigReader({
+        people: {
+          'prashant-chaudhari': {
+            name: 'Prashant Chaudhari',
+            email: 'prashant.chaudhari@demandai.co',
+            aliases: ['prashantchaudhari@demandai.co'],
+          },
+        },
+      }),
+    );
+    const { provider, connection, mutations } = harness(
+      [repository()],
+      ownerSource({
+        'oxp-backend': {
+          name: 'Prashant Chaudhari',
+          email: 'prashantchaudhari@demandai.co',
+          source: 'repository-admin',
+        },
+      }),
+      undefined,
+      identity,
+    );
+
+    await provider.connect(connection);
+    const entity = (mutations[0] as any).entities[0].entity;
+
+    expect(entity.spec.owner).toBe('user:default/prashant.chaudhari');
   });
 
   it('tags the owner as unconfirmed, because the column cannot say so', async () => {
