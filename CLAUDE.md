@@ -2664,6 +2664,37 @@ true`, and NOTES warns on plain HTTP with a real host.
     3 -- exactly the local projection. A repository created that day
     (`sns-fanout`) waits for the next 6-hour cycle, because the manual trigger
     does not include `repositories:demandai`.
+  - **Fourth release, 2026-11-30: `20261129-1112-5121779`** (`main` at
+    `5121779`, the merge of PR #10: complete Bitbucket data, Productivity
+    for everyone, Graphite dark mode, one owner per person, per-person
+    commit shares, the graph fix). Git tag `deployed-dev-20261130`. Rollback
+    `20261012-0902-92e2a1f`; **no migration in this release**, so rolling
+    back is schema-safe. Built and pushed by the user on 2026-11-29 from
+    `main`, deployed the next day with `deploy.sh`, refreshed by hand.
+    **Blocked for a day by an expired kubeconfig**: the file saved
+    2026-09-28 made kubectl and the dry run answer "the server has asked for
+    the client to provide credentials" -- the cluster was reached, the
+    Rancher token rejected. The user had no Rancher login; the Rancher admin
+    supplied a fresh kubeconfig (a `kubeconfig-user-...` token, same proxy
+    URL and context `local`), saved as `~/.kube/rancher-dev.yaml`. Run
+    `kubectl -n fleet-dev get pods` **before** building; the deployment
+    document now says so.
+    **Verified headless through the live API against a snapshot taken
+    before the deploy**, no Bitbucket requests: pull requests created (all
+    time) 778 to **1,289** (Bitbucket had 1,286 the day before), commits
+    (all time) 6,063 to **5,438** (the local figure verified against
+    Bitbucket), plugin_backend_flow_v2 5 to 106 commits, subscription-center
+    backend/frontend 7/12 to 3/2, leadwire and exp "Authors" 2 to 1,
+    leadwire's owner share 1 to 1,293 of 1,293, 20 engineers over 90 days
+    (Jagadeeshk Garlapati and Paras Jain new). The new version was live
+    before the refresh (the `unregistered` field in `/api/fleet/productivity`
+    is the marker); the commit pass landed about a minute after the trigger
+    and scoring about two. **114 of 115 scores unchanged**, bands identical;
+    daarwyn-ui 67 to 65, cause not confirmed. **The catalog's evidence
+    annotation lagged**: owners were right, but "1 of 1280 commits" stayed
+    on leadwire after triggering `bitbucket-repositories:demandai` and
+    `fleet-commit-authors:demandai` -- not yet explained; the repository page
+    reads the ownership store directly and was right throughout.
   - **Startup log check clean on the 2026-10-09 release:**
     `kubectl -n fleet-dev logs deploy/fleet-portal | grep -i "threw an error
 during startup"` printed only kubectl's own "Defaulted container
